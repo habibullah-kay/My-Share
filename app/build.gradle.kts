@@ -3,10 +3,10 @@ plugins {
     id("org.jetbrains.kotlin.android")
 }
 android {
-    namespace = "com.example.fileshare"
+    namespace = "com.habibitservice.myshare"
     compileSdk = 35
     defaultConfig {
-        applicationId = "com.example.fileshare"
+        applicationId = "com.habibitservice.myshare"
         minSdk = 24
         targetSdk = 35
         versionCode = 1
