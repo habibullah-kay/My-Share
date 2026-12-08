@@ -57,12 +57,11 @@ class MainActivity : Activity() {
     private fun show(message: String) { status.text = message }
 
     private fun permissions(): Array<String> {
-        val list = mutableListOf<String>()
+        val list = mutableListOf(ACCESS_FINE_LOCATION, ACCESS_COARSE_LOCATION)
         if (Build.VERSION.SDK_INT >= 31) {
             list += listOf(BLUETOOTH_SCAN, BLUETOOTH_ADVERTISE, BLUETOOTH_CONNECT)
         }
         if (Build.VERSION.SDK_INT >= 33) list += NEARBY_WIFI_DEVICES
-        else list += listOf(ACCESS_FINE_LOCATION, ACCESS_COARSE_LOCATION)
         return list.toTypedArray()
     }
 
