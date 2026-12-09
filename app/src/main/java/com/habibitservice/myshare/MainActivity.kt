@@ -13,6 +13,7 @@ import android.os.*
 import android.provider.MediaStore
 import android.provider.OpenableColumns
 import android.view.Gravity
+import android.view.View
 import android.view.WindowManager
 import android.widget.*
 import com.google.android.gms.nearby.Nearby
@@ -23,14 +24,18 @@ class MainActivity : Activity() {
     private val client by lazy { Nearby.getConnectionsClient(this) }
     private val serviceId = "com.habibitservice.myshare"
     private lateinit var status: TextView
+    private lateinit var fileInfo: TextView
     private lateinit var progress: ProgressBar
     private lateinit var pickButton: Button
+    private lateinit var sendButton: Button
     private var endpoint: String? = null
     private var pending: (() -> Unit)? = null
+    private var cachedFile: File? = null
+    private var sendingId: Long? = null
+    private var copying = false
     private val names = mutableMapOf<Long, String>()
     private val incoming = mutableMapOf<Long, Payload>()
     private val done = mutableSetOf<Long>()
-    private val outgoing = mutableSetOf<Long>()
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -45,24 +50,23 @@ class MainActivity : Activity() {
             gravity = Gravity.CENTER
             setTextColor(Color.parseColor("#1565C0"))
         }
-        status = TextView(this).apply {
-            text = "ফাইল পাঠাতে বা গ্রহণ করতে বাটন চাপুন"
-            textSize = 17f
-            gravity = Gravity.CENTER
-            setTextColor(Color.parseColor("#263238"))
-            setPadding(dp(16), dp(24), dp(16), dp(24))
-            background = rounded("#E3F2FD")
-        }
+        status = label("ফাইল পাঠাতে বা গ্রহণ করতে বাটন চাপুন", "#E3F2FD")
+        fileInfo = label("কোনো ফাইল বাছাই করা হয়নি", "#FFF3E0")
         progress = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal)
+        progress.max = 100
+        progress.minimumHeight = dp(24)
 
         root.addView(title)
         add(root, status)
-        add(root, button("⬇  গ্রহণ করুন", "#2E7D32") { withPermissions { receive() } })
-        add(root, button("⬆  পাঠান (ফোন খুঁজুন)", "#1565C0") { withPermissions { discover() } })
-        pickButton = button("📁  ফাইল বাছাই করুন", "#EF6C00") { pickFile() }
-        enablePick(false)
-        add(root, pickButton)
         add(root, progress)
+        add(root, button("⬇  গ্রহণ করুন", "#2E7D32") { withPermissions { receive() } })
+        add(root, button("🔍  ফোন খুঁজুন", "#1565C0") { withPermissions { discover() } })
+        pickButton = button("📁  ফাইল বাছাই করুন", "#EF6C00") { pickFile() }
+        add(root, pickButton)
+        add(root, fileInfo)
+        sendButton = button("📤  সেন্ড করুন", "#6A1B9A") { sendFile() }
+        add(root, sendButton)
+        updateButtons()
 
         setContentView(ScrollView(this).apply {
             fitsSystemWindows = true
@@ -78,14 +82,23 @@ class MainActivity : Activity() {
         cornerRadius = dp(16).toFloat()
     }
 
-    private fun add(parent: LinearLayout, view: android.view.View) {
+    private fun label(value: String, color: String) = TextView(this).apply {
+        text = value
+        textSize = 16f
+        gravity = Gravity.CENTER
+        setTextColor(Color.parseColor("#263238"))
+        setPadding(dp(16), dp(18), dp(16), dp(18))
+        background = rounded(color)
+    }
+
+    private fun add(parent: LinearLayout, view: View) {
         val params = LinearLayout.LayoutParams(-1, -2)
-        params.topMargin = dp(16)
+        params.topMargin = dp(14)
         parent.addView(view, params)
     }
 
-    private fun button(label: String, color: String, action: () -> Unit) = Button(this).apply {
-        text = label
+    private fun button(value: String, color: String, action: () -> Unit) = Button(this).apply {
+        text = value
         textSize = 17f
         isAllCaps = false
         setTextColor(Color.WHITE)
@@ -94,9 +107,15 @@ class MainActivity : Activity() {
         setOnClickListener { action() }
     }
 
-    private fun enablePick(enabled: Boolean) {
-        pickButton.isEnabled = enabled
-        pickButton.alpha = if (enabled) 1f else 0.4f
+    private fun setEnabledLook(button: Button, enabled: Boolean) {
+        button.isEnabled = enabled
+        button.alpha = if (enabled) 1f else 0.4f
+    }
+
+    private fun updateButtons() {
+        val busy = copying || sendingId != null
+        setEnabledLook(pickButton, !busy)
+        setEnabledLook(sendButton, !busy && cachedFile != null && endpoint != null)
     }
 
     private fun show(message: String) { status.text = message }
@@ -134,8 +153,9 @@ class MainActivity : Activity() {
         client.stopDiscovery()
         client.stopAllEndpoints()
         endpoint = null
-        enablePick(false)
+        sendingId = null
         progress.progress = 0
+        updateButtons()
     }
 
     private fun receive() {
@@ -156,6 +176,85 @@ class MainActivity : Activity() {
             .addOnFailureListener { show("সমস্যা: ${it.message}") }
     }
 
+    private fun pickFile() {
+        val intent = Intent(Intent.ACTION_OPEN_DOCUMENT)
+            .addCategory(Intent.CATEGORY_OPENABLE)
+            .setType("*/*")
+        startActivityForResult(intent, 2)
+    }
+
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode != 2 || resultCode != RESULT_OK) return
+        val uri = data?.data ?: return
+        copyToCache(uri)
+    }
+
+    private fun copyToCache(uri: Uri) {
+        copying = true
+        cachedFile = null
+        fileInfo.text = "ক্যাশে জমা হচ্ছে..."
+        updateButtons()
+        Thread {
+            var result: File? = null
+            var error = ""
+            try {
+                val folder = File(cacheDir, "outbox")
+                folder.deleteRecursively()
+                folder.mkdirs()
+                val file = File(folder, fileName(uri).replace("/", "_"))
+                contentResolver.openInputStream(uri)!!.use { input ->
+                    file.outputStream().use { input.copyTo(it) }
+                }
+                result = file
+            } catch (e: Exception) {
+                error = e.message ?: "অজানা সমস্যা"
+            }
+            runOnUiThread {
+                copying = false
+                cachedFile = result
+                val file = result
+                fileInfo.text = if (file != null) {
+                    "প্রস্তুত: ${file.name} (${file.length() / 1024} KB)"
+                } else "ক্যাশে জমা হয়নি: $error"
+                updateButtons()
+            }
+        }.start()
+    }
+
+    private fun fileName(uri: Uri): String {
+        contentResolver.query(uri, null, null, null, null)?.use {
+            val column = it.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+            if (column >= 0 && it.moveToFirst()) return it.getString(column)
+        }
+        return "file_${System.currentTimeMillis()}"
+    }
+
+    private fun sendFile() {
+        val target = endpoint ?: return show("আগে সংযোগ করুন")
+        val file = cachedFile ?: return show("আগে ফাইল বাছাই করুন")
+        try {
+            val payload = Payload.fromFile(file)
+            sendingId = payload.id
+            progress.progress = 0
+            show("পাঠানো শুরু হচ্ছে...")
+            updateButtons()
+            val info = "${payload.id}|${file.name}"
+            client.sendPayload(target, Payload.fromBytes(info.toByteArray()))
+                .addOnFailureListener { sendFailed("নাম পাঠানো যায়নি: ${it.message}") }
+            client.sendPayload(target, payload)
+                .addOnFailureListener { sendFailed("ফাইল পাঠানো যায়নি: ${it.message}") }
+        } catch (e: Exception) {
+            sendFailed("ফাইল খোলা যায়নি: ${e.message}")
+        }
+    }
+
+    private fun sendFailed(message: String) {
+        sendingId = null
+        show(message)
+        updateButtons()
+    }
+
     private val payloads = object : PayloadCallback() {
         override fun onPayloadReceived(id: String, payload: Payload) {
             if (payload.type == Payload.Type.BYTES) {
@@ -165,22 +264,43 @@ class MainActivity : Activity() {
                 saveIfReady(fileId)
             } else if (payload.type == Payload.Type.FILE) {
                 incoming[payload.id] = payload
+                show("ফাইল আসছে...")
             }
         }
 
         override fun onPayloadTransferUpdate(id: String, update: PayloadTransferUpdate) {
             val fileId = update.payloadId
-            if (fileId !in incoming && fileId !in outgoing) return
-            if (update.totalBytes > 0) {
-                progress.progress = (update.bytesTransferred * 100 / update.totalBytes).toInt()
-            }
+            val sending = fileId == sendingId
+            if (!sending && fileId !in incoming) return
+            val sentKb = update.bytesTransferred / 1024
+            val percent = if (update.totalBytes > 0) {
+                (update.bytesTransferred * 100 / update.totalBytes).toInt()
+            } else 0
+            progress.progress = percent
             when (update.status) {
+                PayloadTransferUpdate.Status.IN_PROGRESS -> {
+                    val text = if (sending) "পাঠানো হচ্ছে" else "গ্রহণ করা হচ্ছে"
+                    show("$text: $percent% ($sentKb KB)")
+                }
                 PayloadTransferUpdate.Status.SUCCESS -> {
-                    if (outgoing.remove(fileId)) show("ফাইল পাঠানো হয়েছে")
-                    else { done += fileId; saveIfReady(fileId) }
+                    progress.progress = 100
+                    if (sending) {
+                        sendingId = null
+                        cachedFile?.delete()
+                        cachedFile = null
+                        fileInfo.text = "কোনো ফাইল বাছাই করা হয়নি"
+                        show("ফাইল পাঠানো হয়েছে ✅")
+                        updateButtons()
+                    } else {
+                        done += fileId
+                        saveIfReady(fileId)
+                    }
                 }
                 PayloadTransferUpdate.Status.FAILURE,
-                PayloadTransferUpdate.Status.CANCELED -> show("ট্রান্সফার ব্যর্থ")
+                PayloadTransferUpdate.Status.CANCELED -> {
+                    if (sending) sendFailed("পাঠানো ব্যর্থ ($sentKb KB)")
+                    else show("গ্রহণ ব্যর্থ ($sentKb KB)")
+                }
             }
         }
     }
@@ -201,15 +321,16 @@ class MainActivity : Activity() {
                 client.stopAdvertising()
                 client.stopDiscovery()
                 endpoint = id
-                enablePick(true)
                 show("সংযোগ হয়েছে ✅")
+                updateButtons()
             } else show("সংযোগ হয়নি, আবার চেষ্টা করুন")
         }
 
         override fun onDisconnected(id: String) {
             endpoint = null
-            enablePick(false)
+            sendingId = null
             show("সংযোগ বিচ্ছিন্ন")
+            updateButtons()
         }
     }
 
@@ -221,39 +342,6 @@ class MainActivity : Activity() {
         }
 
         override fun onEndpointLost(id: String) {}
-    }
-
-    private fun pickFile() {
-        val intent = Intent(Intent.ACTION_OPEN_DOCUMENT)
-            .addCategory(Intent.CATEGORY_OPENABLE)
-            .setType("*/*")
-        startActivityForResult(intent, 2)
-    }
-
-    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
-        super.onActivityResult(requestCode, resultCode, data)
-        if (requestCode != 2 || resultCode != RESULT_OK) return
-        val uri = data?.data ?: return
-        val target = endpoint ?: return show("আগে সংযোগ করুন")
-        try {
-            val descriptor = contentResolver.openFileDescriptor(uri, "r") ?: return
-            val payload = Payload.fromFile(descriptor)
-            outgoing += payload.id
-            val info = "${payload.id}|${fileName(uri)}"
-            client.sendPayload(target, Payload.fromBytes(info.toByteArray()))
-            client.sendPayload(target, payload)
-            show("পাঠানো হচ্ছে...")
-        } catch (e: Exception) {
-            show("ফাইল খোলা যায়নি: ${e.message}")
-        }
-    }
-
-    private fun fileName(uri: Uri): String {
-        contentResolver.query(uri, null, null, null, null)?.use {
-            val column = it.getColumnIndex(OpenableColumns.DISPLAY_NAME)
-            if (column >= 0 && it.moveToFirst()) return it.getString(column)
-        }
-        return "file_${System.currentTimeMillis()}"
     }
 
     private fun saveIfReady(fileId: Long) {
