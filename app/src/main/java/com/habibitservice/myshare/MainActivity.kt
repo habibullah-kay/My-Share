@@ -6,10 +6,13 @@ import android.app.AlertDialog
 import android.content.ContentValues
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.graphics.Color
+import android.graphics.drawable.GradientDrawable
 import android.net.Uri
 import android.os.*
 import android.provider.MediaStore
 import android.provider.OpenableColumns
+import android.view.Gravity
 import android.view.WindowManager
 import android.widget.*
 import com.google.android.gms.nearby.Nearby
@@ -34,24 +37,66 @@ class MainActivity : Activity() {
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            fitsSystemWindows = true
-            setPadding(48, 48, 48, 48)
+            setPadding(dp(20), dp(24), dp(20), dp(24))
         }
-        status = TextView(this).apply { text = "MyShare"; textSize = 20f }
+        val title = TextView(this).apply {
+            text = "MyShare"
+            textSize = 30f
+            gravity = Gravity.CENTER
+            setTextColor(Color.parseColor("#1565C0"))
+        }
+        status = TextView(this).apply {
+            text = "ফাইল পাঠাতে বা গ্রহণ করতে বাটন চাপুন"
+            textSize = 17f
+            gravity = Gravity.CENTER
+            setTextColor(Color.parseColor("#263238"))
+            setPadding(dp(16), dp(24), dp(16), dp(24))
+            background = rounded("#E3F2FD")
+        }
         progress = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal)
-        root.addView(status)
-        root.addView(button("গ্রহণ করুন") { withPermissions { receive() } })
-        root.addView(button("পাঠান (ফোন খুঁজুন)") { withPermissions { discover() } })
-        pickButton = button("ফাইল বাছাই করুন") { pickFile() }
-        pickButton.isEnabled = false
-        root.addView(pickButton)
-        root.addView(progress)
-        setContentView(root)
+
+        root.addView(title)
+        add(root, status)
+        add(root, button("⬇  গ্রহণ করুন", "#2E7D32") { withPermissions { receive() } })
+        add(root, button("⬆  পাঠান (ফোন খুঁজুন)", "#1565C0") { withPermissions { discover() } })
+        pickButton = button("📁  ফাইল বাছাই করুন", "#EF6C00") { pickFile() }
+        enablePick(false)
+        add(root, pickButton)
+        add(root, progress)
+
+        setContentView(ScrollView(this).apply {
+            fitsSystemWindows = true
+            setBackgroundColor(Color.WHITE)
+            addView(root)
+        })
     }
 
-    private fun button(label: String, action: () -> Unit) = Button(this).apply {
+    private fun dp(value: Int) = (value * resources.displayMetrics.density).toInt()
+
+    private fun rounded(color: String) = GradientDrawable().apply {
+        setColor(Color.parseColor(color))
+        cornerRadius = dp(16).toFloat()
+    }
+
+    private fun add(parent: LinearLayout, view: android.view.View) {
+        val params = LinearLayout.LayoutParams(-1, -2)
+        params.topMargin = dp(16)
+        parent.addView(view, params)
+    }
+
+    private fun button(label: String, color: String, action: () -> Unit) = Button(this).apply {
         text = label
+        textSize = 17f
+        isAllCaps = false
+        setTextColor(Color.WHITE)
+        background = rounded(color)
+        setPadding(dp(16), dp(16), dp(16), dp(16))
         setOnClickListener { action() }
+    }
+
+    private fun enablePick(enabled: Boolean) {
+        pickButton.isEnabled = enabled
+        pickButton.alpha = if (enabled) 1f else 0.4f
     }
 
     private fun show(message: String) { status.text = message }
@@ -89,7 +134,7 @@ class MainActivity : Activity() {
         client.stopDiscovery()
         client.stopAllEndpoints()
         endpoint = null
-        pickButton.isEnabled = false
+        enablePick(false)
         progress.progress = 0
     }
 
@@ -156,14 +201,14 @@ class MainActivity : Activity() {
                 client.stopAdvertising()
                 client.stopDiscovery()
                 endpoint = id
-                pickButton.isEnabled = true
-                show("সংযোগ হয়েছে")
+                enablePick(true)
+                show("সংযোগ হয়েছে ✅")
             } else show("সংযোগ হয়নি, আবার চেষ্টা করুন")
         }
 
         override fun onDisconnected(id: String) {
             endpoint = null
-            pickButton.isEnabled = false
+            enablePick(false)
             show("সংযোগ বিচ্ছিন্ন")
         }
     }
