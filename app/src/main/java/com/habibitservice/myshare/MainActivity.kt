@@ -12,6 +12,8 @@ import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.graphics.Color
 import android.graphics.drawable.GradientDrawable
+import android.location.LocationManager
+import android.media.MediaScannerConnection
 import android.net.Uri
 import android.net.wifi.WpsInfo
 import android.net.wifi.p2p.WifiP2pConfig
@@ -19,6 +21,7 @@ import android.net.wifi.p2p.WifiP2pDevice
 import android.net.wifi.p2p.WifiP2pInfo
 import android.net.wifi.p2p.WifiP2pManager
 import android.os.*
+import android.provider.DocumentsContract
 import android.provider.MediaStore
 import android.provider.OpenableColumns
 import android.view.Gravity
@@ -34,21 +37,30 @@ import java.io.DataInputStream
 import java.io.DataOutputStream
 import java.io.EOFException
 import java.io.File
+import java.io.FileInputStream
 import java.io.FileOutputStream
 import java.io.IOException
 import java.io.OutputStream
 import java.net.InetSocketAddress
 import java.net.ServerSocket
 import java.net.Socket
+import java.security.MessageDigest
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+
+private data class Item(val uri: Uri, val name: String, val size: Long, val modified: Long)
 
 class MainActivity : Activity() {
     private val client by lazy { Nearby.getConnectionsClient(this) }
     private val serviceId = "com.habibitservice.myshare"
     private val port = 8988
+    private val folderName = "My Share"
+    private val resumeHint = "আবার সংযোগ করে সেন্ড চাপলে যেখানে থেমেছিল সেখান থেকে চলবে"
     private val prefs by lazy { getSharedPreferences("settings", MODE_PRIVATE) }
-    private var useDirect = false
+    private val hasDirect by lazy {
+        packageManager.hasSystemFeature(PackageManager.FEATURE_WIFI_DIRECT)
+    }
+    private var useDirect = true
 
     private lateinit var status: TextView
     private lateinit var fileInfo: TextView
@@ -60,13 +72,18 @@ class MainActivity : Activity() {
     private lateinit var peersBox: LinearLayout
 
     private var pending: (() -> Unit)? = null
-    private var cachedFile: File? = null
-    private var copying = false
+    @Volatile private var items: List<Item> = emptyList()
     @Volatile private var sendingNow = false
+    @Volatile private var receivingNow = false
+    @Volatile private var failNote = ""
 
     // Nearby মোড
     private var endpoint: String? = null
     private var sendingId: Long? = null
+    private var nearbyQueue = mutableListOf<Item>()
+    private var nearbyTotal = 0
+    private var nearbyDone = 0
+    private var nearbyLastDetail = ""
     private val names = mutableMapOf<Long, String>()
     private val incoming = mutableMapOf<Long, Payload>()
     private val done = mutableSetOf<Long>()
@@ -82,6 +99,9 @@ class MainActivity : Activity() {
     @Volatile private var serverSocket: ServerSocket? = null
     @Volatile private var dataOut: DataOutputStream? = null
     @Volatile private var ackLatch: CountDownLatch? = null
+    @Volatile private var offsetLatch: CountDownLatch? = null
+    @Volatile private var ackOk = false
+    @Volatile private var offsetValue = 0L
     private val sendLock = Any()
 
     private val p2pReceiver = object : BroadcastReceiver() {
@@ -101,7 +121,12 @@ class MainActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-        useDirect = prefs.getBoolean("direct", false)
+        useDirect = hasDirect && prefs.getBoolean("direct", true)
+
+        Thread {
+            File(cacheDir, "outbox").deleteRecursively()
+            cleanOldPartials()
+        }.start()
 
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -131,7 +156,7 @@ class MainActivity : Activity() {
         add(root, button("⬇  গ্রহণ করুন", "#2E7D32") { withPermissions { receive() } })
         add(root, button("🔍  ফোন খুঁজুন", "#1565C0") { withPermissions { discover() } })
         add(root, peersBox)
-        pickButton = button("📁  ফাইল বাছাই করুন", "#EF6C00") { pickFile() }
+        pickButton = button("📁  ফাইল বাছাই করুন (একাধিক)", "#EF6C00") { pickFile() }
         add(root, pickButton)
         add(root, fileInfo)
         sendButton = button("📤  সেন্ড করুন", "#6A1B9A") { sendFile() }
@@ -145,7 +170,7 @@ class MainActivity : Activity() {
             addView(root)
         })
 
-        if (packageManager.hasSystemFeature(PackageManager.FEATURE_WIFI_DIRECT)) {
+        if (hasDirect) {
             p2p = getSystemService(Context.WIFI_P2P_SERVICE) as? WifiP2pManager
             channel = p2p?.initialize(this, mainLooper, null)
             val filter = IntentFilter().apply {
@@ -204,24 +229,45 @@ class MainActivity : Activity() {
     private fun isReady() = if (useDirect) dataOut != null else endpoint != null
 
     private fun updateButtons() {
-        val busy = copying || sendingId != null || sendingNow
+        val busy = sendingId != null || sendingNow || receivingNow
         setEnabledLook(pickButton, !busy)
-        setEnabledLook(sendButton, !busy && cachedFile != null && isReady())
+        setEnabledLook(sendButton, !busy && items.isNotEmpty() && isReady())
+    }
+
+    private fun sizeText(bytes: Long): String = when {
+        bytes < 0 -> "সাইজ অজানা"
+        bytes >= 1048576 -> "%.1f MB".format(bytes / 1048576.0)
+        else -> "${bytes / 1024} KB"
+    }
+
+    private fun updateFileInfo() {
+        val list = items
+        fileInfo.text = when {
+            list.isEmpty() -> "কোনো ফাইল বাছাই করা হয়নি"
+            list.size == 1 -> "প্রস্তুত: ${list[0].name} (${sizeText(list[0].size)})"
+            else -> {
+                val total = if (list.any { it.size < 0 }) -1L else list.sumOf { it.size }
+                "প্রস্তুত: ${list.size} টি ফাইল (${sizeText(total)})"
+            }
+        }
     }
 
     private fun updateModeLabel() {
-        modeInfo.text = if (useDirect) "মোড: Wi-Fi Direct (দ্রুত)" else "মোড: Nearby (সহজ)"
+        val mode = if (useDirect) "মোড: Wi-Fi Direct (দ্রুত)" else "মোড: Nearby (সহজ)"
+        modeInfo.text = "$mode\nসেভ হবে: Download/$folderName"
     }
 
     private fun show(message: String) { status.text = message }
 
     private fun openSettings() {
-        val items = arrayOf("Nearby — সহজ ও স্থিতিশীল", "Wi-Fi Direct — সর্বোচ্চ গতি")
+        val list = arrayOf("Nearby — সহজ ও স্থিতিশীল", "Wi-Fi Direct — সর্বোচ্চ গতি")
         AlertDialog.Builder(this)
             .setTitle("ট্রান্সফার মোড (দুই ফোনেই একই মোড দিন)")
-            .setSingleChoiceItems(items, if (useDirect) 1 else 0) { dialog, which ->
+            .setSingleChoiceItems(list, if (useDirect) 1 else 0) { dialog, which ->
                 val direct = which == 1
-                if (direct != useDirect) {
+                if (direct && !hasDirect) {
+                    show("এই ফোনে Wi-Fi Direct নেই")
+                } else if (direct != useDirect) {
                     useDirect = direct
                     prefs.edit().putBoolean("direct", direct).apply()
                     fullReset()
@@ -230,6 +276,7 @@ class MainActivity : Activity() {
                 }
                 dialog.dismiss()
             }
+            .setNeutralButton("অসম্পূর্ণ ফাইল মুছুন") { _, _ -> clearPartials() }
             .setNegativeButton("বন্ধ করুন", null)
             .show()
     }
@@ -242,6 +289,7 @@ class MainActivity : Activity() {
             list += listOf(BLUETOOTH_SCAN, BLUETOOTH_ADVERTISE, BLUETOOTH_CONNECT)
         }
         if (Build.VERSION.SDK_INT >= 33) list += NEARBY_WIFI_DEVICES
+        if (Build.VERSION.SDK_INT <= 28) list += WRITE_EXTERNAL_STORAGE
         return list.toTypedArray()
     }
 
@@ -264,6 +312,19 @@ class MainActivity : Activity() {
         pending = null
     }
 
+    private fun locationReady(): Boolean {
+        if (Build.VERSION.SDK_INT > 32) return true
+        val lm = getSystemService(Context.LOCATION_SERVICE) as? LocationManager ?: return true
+        val on = if (Build.VERSION.SDK_INT >= 28) {
+            lm.isLocationEnabled
+        } else {
+            lm.isProviderEnabled(LocationManager.GPS_PROVIDER) ||
+                lm.isProviderEnabled(LocationManager.NETWORK_PROVIDER)
+        }
+        if (!on) show("Location (GPS) চালু করুন, তারপর আবার চেষ্টা করুন")
+        return on
+    }
+
     // ---------- রিসেট ----------
 
     @SuppressLint("MissingPermission")
@@ -273,6 +334,8 @@ class MainActivity : Activity() {
         client.stopAllEndpoints()
         endpoint = null
         sendingId = null
+        nearbyQueue.clear()
+        nearbyDone = 0
         searching = false
         peersBox.removeAllViews()
         val m = p2p
@@ -288,6 +351,7 @@ class MainActivity : Activity() {
     }
 
     private fun receive() {
+        if (!locationReady()) return
         fullReset()
         if (useDirect) {
             show("প্রস্তুত হচ্ছে...")
@@ -296,6 +360,7 @@ class MainActivity : Activity() {
     }
 
     private fun discover() {
+        if (!locationReady()) return
         fullReset()
         if (useDirect) {
             show("প্রস্তুত হচ্ছে...")
@@ -303,83 +368,84 @@ class MainActivity : Activity() {
         } else nearbyDiscover()
     }
 
-    // ---------- ফাইল বাছাই ও ক্যাশ ----------
+    // ---------- ফাইল বাছাই ----------
 
     private fun pickFile() {
         val intent = Intent(Intent.ACTION_OPEN_DOCUMENT)
             .addCategory(Intent.CATEGORY_OPENABLE)
             .setType("*/*")
+            .putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
         startActivityForResult(intent, 2)
     }
 
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
         if (requestCode != 2 || resultCode != RESULT_OK) return
-        val uri = data?.data ?: return
-        copyToCache(uri)
+        val uris = mutableListOf<Uri>()
+        val clip = data?.clipData
+        if (clip != null) {
+            for (i in 0 until clip.itemCount) uris += clip.getItemAt(i).uri
+        } else {
+            data?.data?.let { uris += it }
+        }
+        if (uris.isEmpty()) return
+        items = uris.map { Item(it, fileName(it), fileSize(it), fileModified(it)) }
+        updateFileInfo()
+        updateButtons()
     }
 
-    private fun copyToCache(uri: Uri) {
-        copying = true
-        cachedFile = null
-        fileInfo.text = "ক্যাশে জমা হচ্ছে..."
-        updateButtons()
-        Thread {
-            var result: File? = null
-            var error = ""
-            try {
-                val folder = File(cacheDir, "outbox")
-                folder.deleteRecursively()
-                folder.mkdirs()
-                val file = File(folder, fileName(uri).replace("/", "_"))
-                contentResolver.openInputStream(uri)!!.use { input ->
-                    file.outputStream().use { input.copyTo(it, 256 * 1024) }
-                }
-                result = file
-            } catch (e: Exception) {
-                error = e.message ?: "অজানা সমস্যা"
-            }
-            runOnUiThread {
-                copying = false
-                cachedFile = result
-                val file = result
-                fileInfo.text = if (file != null) {
-                    "প্রস্তুত: ${file.name} (${file.length() / 1024} KB)"
-                } else "ক্যাশে জমা হয়নি: $error"
-                updateButtons()
-            }
-        }.start()
+    private fun safeName(raw: String): String {
+        var s = raw.replace(Regex("[\\\\/:*?\"<>|\\u0000-\\u001F]"), "_").trim()
+        if (s.isEmpty() || s == "." || s == "..") s = "file_${System.currentTimeMillis()}"
+        if (s.length > 150) {
+            val dot = s.lastIndexOf('.')
+            s = if (dot > 0 && s.length - dot <= 10) s.take(140) + s.substring(dot) else s.take(150)
+        }
+        return s
     }
 
     private fun fileName(uri: Uri): String {
-        contentResolver.query(uri, null, null, null, null)?.use {
-            val column = it.getColumnIndex(OpenableColumns.DISPLAY_NAME)
-            if (column >= 0 && it.moveToFirst()) return it.getString(column)
-        }
+        try {
+            contentResolver.query(uri, null, null, null, null)?.use {
+                val column = it.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                if (column >= 0 && it.moveToFirst()) return safeName(it.getString(column))
+            }
+        } catch (e: Exception) {}
         return "file_${System.currentTimeMillis()}"
     }
 
+    private fun fileSize(uri: Uri): Long {
+        try {
+            contentResolver.query(uri, null, null, null, null)?.use {
+                val column = it.getColumnIndex(OpenableColumns.SIZE)
+                if (column >= 0 && it.moveToFirst() && !it.isNull(column)) return it.getLong(column)
+            }
+        } catch (e: Exception) {}
+        return -1L
+    }
+
+    private fun fileModified(uri: Uri): Long {
+        try {
+            contentResolver.query(uri, null, null, null, null)?.use {
+                val column = it.getColumnIndex(DocumentsContract.Document.COLUMN_LAST_MODIFIED)
+                if (column >= 0 && it.moveToFirst() && !it.isNull(column)) return it.getLong(column)
+            }
+        } catch (e: Exception) {}
+        return 0L
+    }
+
     private fun sendFile() {
-        val file = cachedFile ?: return show("আগে ফাইল বাছাই করুন")
+        val list = items
+        if (list.isEmpty()) return show("আগে ফাইল বাছাই করুন")
         if (useDirect) {
-            sendDirect(file)
+            sendDirect(list)
             return
         }
-        val target = endpoint ?: return show("আগে সংযোগ করুন")
-        try {
-            val payload = Payload.fromFile(file)
-            sendingId = payload.id
-            progress.progress = 0
-            show("পাঠানো শুরু হচ্ছে...")
-            updateButtons()
-            val info = "${payload.id}|${file.name}"
-            client.sendPayload(target, Payload.fromBytes(info.toByteArray()))
-                .addOnFailureListener { sendFailed("নাম পাঠানো যায়নি: ${it.message}") }
-            client.sendPayload(target, payload)
-                .addOnFailureListener { sendFailed("ফাইল পাঠানো যায়নি: ${it.message}") }
-        } catch (e: Exception) {
-            sendFailed("ফাইল খোলা যায়নি: ${e.message}")
-        }
+        if (endpoint == null) return show("আগে সংযোগ করুন")
+        nearbyQueue = list.toMutableList()
+        nearbyTotal = list.size
+        nearbyDone = 0
+        sendNextNearby()
     }
 
     private fun sendFailed(message: String) {
@@ -388,26 +454,53 @@ class MainActivity : Activity() {
         updateButtons()
     }
 
-    // ---------- Downloads-এ সেভ ----------
+    // ---------- অসম্পূর্ণ ফাইল (রিজিউমের জন্য) ----------
 
-    private inner class Dest(val uri: Uri?, val file: File?, val stream: OutputStream) {
-        fun finish() {
-            if (uri != null && Build.VERSION.SDK_INT >= 29) {
-                val values = ContentValues().apply {
-                    put(MediaStore.Downloads.IS_PENDING, 0)
-                }
-                contentResolver.update(uri, values, null, null)
-            }
-        }
-
-        fun discard() {
-            try {
-                if (uri != null) contentResolver.delete(uri, null, null) else file?.delete()
-            } catch (e: Exception) {}
-        }
+    private fun partialDir(): File {
+        val base = getExternalFilesDir("partial") ?: File(filesDir, "partial")
+        base.mkdirs()
+        return base
     }
 
-    private fun openDownload(name: String): Dest {
+    private fun partialFile(name: String, size: Long, modified: Long): File {
+        val bytes = MessageDigest.getInstance("SHA-1").digest("$name|$size|$modified".toByteArray())
+        val hex = bytes.joinToString("") { "%02x".format(it) }.take(24)
+        return File(partialDir(), "$hex.part")
+    }
+
+    private fun cleanOldPartials() {
+        try {
+            val limit = System.currentTimeMillis() - 7L * 24 * 3600 * 1000
+            partialDir().listFiles()?.forEach { if (it.lastModified() < limit) it.delete() }
+        } catch (e: Exception) {}
+    }
+
+    private fun clearPartials() {
+        val files = partialDir().listFiles() ?: emptyArray()
+        val total = files.sumOf { it.length() }
+        files.forEach { it.delete() }
+        show("অসম্পূর্ণ ফাইল মুছেছে: ${files.size} টি (${sizeText(total)})")
+    }
+
+    // ---------- Download/My Share ফোল্ডারে সেভ ----------
+
+    private fun uniqueFile(dir: File, name: String): File {
+        var file = File(dir, name)
+        if (!file.exists()) return file
+        val dot = name.lastIndexOf('.')
+        val base = if (dot > 0) name.substring(0, dot) else name
+        val ext = if (dot > 0) name.substring(dot) else ""
+        var i = 1
+        while (file.exists()) {
+            file = File(dir, "$base ($i)$ext")
+            i++
+        }
+        return file
+    }
+
+    @Suppress("DEPRECATION")
+    private fun saveToMyShare(rawName: String, write: (OutputStream) -> Unit): String {
+        val name = safeName(rawName)
         if (Build.VERSION.SDK_INT >= 29) {
             val ext = name.substringAfterLast('.', "").lowercase()
             val mime = MimeTypeMap.getSingleton().getMimeTypeFromExtension(ext)
@@ -415,14 +508,42 @@ class MainActivity : Activity() {
             val values = ContentValues().apply {
                 put(MediaStore.Downloads.DISPLAY_NAME, name)
                 put(MediaStore.Downloads.MIME_TYPE, mime)
+                put(
+                    MediaStore.Downloads.RELATIVE_PATH,
+                    Environment.DIRECTORY_DOWNLOADS + "/" + folderName
+                )
                 put(MediaStore.Downloads.IS_PENDING, 1)
             }
-            val uri = contentResolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)!!
-            val stream = contentResolver.openOutputStream(uri)!!
-            return Dest(uri, null, stream)
+            val uri = contentResolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
+                ?: throw IOException("ফাইল তৈরি করা যায়নি")
+            try {
+                val stream = contentResolver.openOutputStream(uri)
+                    ?: throw IOException("ফাইল খোলা যায়নি")
+                stream.use { write(it) }
+                val finished = ContentValues().apply { put(MediaStore.Downloads.IS_PENDING, 0) }
+                contentResolver.update(uri, finished, null, null)
+            } catch (e: Exception) {
+                try { contentResolver.delete(uri, null, null) } catch (x: Exception) {}
+                throw e
+            }
+            return name
         }
-        val file = File(getExternalFilesDir(null), "${System.currentTimeMillis()}_$name")
-        return Dest(null, file, FileOutputStream(file))
+        val dir = File(
+            Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS),
+            folderName
+        )
+        if (!dir.exists() && !dir.mkdirs()) {
+            throw IOException("My Share ফোল্ডার বানানো যায়নি, Storage পারমিশন দিন")
+        }
+        val target = uniqueFile(dir, name)
+        try {
+            FileOutputStream(target).use { write(it) }
+        } catch (e: Exception) {
+            target.delete()
+            throw e
+        }
+        MediaScannerConnection.scanFile(this, arrayOf(target.absolutePath), null, null)
+        return target.name
     }
 
     // ---------- Nearby মোড ----------
@@ -445,12 +566,40 @@ class MainActivity : Activity() {
             .addOnFailureListener { show("সমস্যা: ${it.message}") }
     }
 
+    private fun sendNextNearby() {
+        val target = endpoint ?: return sendFailed("সংযোগ নেই")
+        val item = nearbyQueue.firstOrNull()
+        if (item == null) {
+            sendingId = null
+            show("সব ফাইল পাঠানো হয়েছে ✅ ($nearbyDone টি)\n$nearbyLastDetail")
+            updateFileInfo()
+            updateButtons()
+            return
+        }
+        try {
+            val pfd = contentResolver.openFileDescriptor(item.uri, "r")
+                ?: return sendFailed("ফাইল খোলা যায়নি: ${item.name}")
+            val payload = Payload.fromFile(pfd)
+            sendingId = payload.id
+            progress.progress = 0
+            show("পাঠানো শুরু হচ্ছে... (${nearbyDone + 1}/$nearbyTotal)")
+            updateButtons()
+            val info = "${payload.id}|${item.name}"
+            client.sendPayload(target, Payload.fromBytes(info.toByteArray()))
+                .addOnFailureListener { sendFailed("নাম পাঠানো যায়নি: ${it.message}") }
+            client.sendPayload(target, payload)
+                .addOnFailureListener { sendFailed("ফাইল পাঠানো যায়নি: ${it.message}") }
+        } catch (e: Exception) {
+            sendFailed("ফাইল খোলা যায়নি: ${e.message}")
+        }
+    }
+
     private val payloads = object : PayloadCallback() {
         override fun onPayloadReceived(id: String, payload: Payload) {
             if (payload.type == Payload.Type.BYTES) {
                 val parts = String(payload.asBytes()!!).split("|", limit = 2)
                 val fileId = parts[0].toLong()
-                names[fileId] = parts[1].replace("/", "_")
+                names[fileId] = parts[1]
                 saveIfReady(fileId)
             } else if (payload.type == Payload.Type.FILE) {
                 incoming[payload.id] = payload
@@ -474,19 +623,25 @@ class MainActivity : Activity() {
             progress.progress = percent
             when (update.status) {
                 PayloadTransferUpdate.Status.IN_PROGRESS -> {
-                    val text = if (sending) "পাঠানো হচ্ছে" else "গ্রহণ করা হচ্ছে"
+                    val text = if (sending) {
+                        "পাঠানো হচ্ছে (${nearbyDone + 1}/$nearbyTotal)"
+                    } else "গ্রহণ করা হচ্ছে"
                     show("$text: $percent%\n$detail")
                 }
                 PayloadTransferUpdate.Status.SUCCESS -> {
                     progress.progress = 100
                     startTimes.remove(fileId)
                     if (sending) {
+                        val finished = nearbyQueue.firstOrNull()
+                        if (finished != null) {
+                            nearbyQueue.removeAt(0)
+                            items = items - finished
+                        }
+                        nearbyDone++
+                        nearbyLastDetail = detail
                         sendingId = null
-                        cachedFile?.delete()
-                        cachedFile = null
-                        fileInfo.text = "কোনো ফাইল বাছাই করা হয়নি"
-                        show("ফাইল পাঠানো হয়েছে ✅\n$detail")
-                        updateButtons()
+                        updateFileInfo()
+                        sendNextNearby()
                     } else {
                         done += fileId
                         saveIfReady(fileId)
@@ -558,19 +713,14 @@ class MainActivity : Activity() {
         val name = names[fileId] ?: return
         val source = incoming[fileId]?.asFile()?.asUri() ?: return
         done -= fileId
+        incoming.remove(fileId)
+        names.remove(fileId)
         Thread {
             val message = try {
-                val dest = openDownload(name)
-                try {
-                    contentResolver.openInputStream(source)!!.use { input ->
-                        dest.stream.use { input.copyTo(it, 256 * 1024) }
-                    }
-                    dest.finish()
-                } catch (e: Exception) {
-                    dest.discard()
-                    throw e
+                val saved = saveToMyShare(name) { out ->
+                    contentResolver.openInputStream(source)!!.use { it.copyTo(out, 256 * 1024) }
                 }
-                "সেভ হয়েছে ✅ $name"
+                "সেভ হয়েছে ✅ $folderName/$saved"
             } catch (e: Exception) {
                 "সেভ করা যায়নি: ${e.message}"
             }
@@ -589,7 +739,7 @@ class MainActivity : Activity() {
             val why = when (reason) {
                 WifiP2pManager.P2P_UNSUPPORTED -> "এই ফোনে Wi-Fi Direct নেই"
                 WifiP2pManager.BUSY -> "ফোন ব্যস্ত, কিছুক্ষণ পরে চেষ্টা করুন"
-                else -> "Wi-Fi ও Location চালু আছে কিনা দেখুন"
+                else -> "Wi-Fi ও Location চালু আছে কিনা দেখুন। না হলে সেটিংস থেকে Nearby মোড দিন"
             }
             show("সমস্যা (কোড $reason): $why")
         }
@@ -698,7 +848,8 @@ class MainActivity : Activity() {
                     server.close()
                     serverSocket = null
                 } else {
-                    val host = info.groupOwnerAddress.hostAddress
+                    val host = info.groupOwnerAddress?.hostAddress
+                        ?: throw IOException("প্রেরকের ঠিকানা পাওয়া যায়নি")
                     var made: Socket? = null
                     var tries = 0
                     while (made == null && tries < 30) {
@@ -741,125 +892,243 @@ class MainActivity : Activity() {
         }.start()
     }
 
+    // বার্তার ধরন: 1 = ফাইল শুরু, 2 = সেভ নিশ্চিত, 3 = কতটুকু আছে (রিজিউম)
     private fun readLoop(input: DataInputStream, out: DataOutputStream) {
         val buffer = ByteArray(256 * 1024)
         while (true) {
             when (input.readByte().toInt()) {
                 1 -> receiveFile(input, out, buffer)
-                2 -> ackLatch?.countDown()
+                2 -> {
+                    ackOk = input.readByte().toInt() == 1
+                    ackLatch?.countDown()
+                }
+                3 -> {
+                    offsetValue = input.readLong()
+                    offsetLatch?.countDown()
+                }
                 else -> throw IOException("অজানা ডেটা")
             }
         }
     }
 
-    private fun receiveFile(input: DataInputStream, out: DataOutputStream, buffer: ByteArray) {
-        val name = input.readUTF().replace("/", "_").replace("\\", "_")
-        val size = input.readLong()
-        val dest = openDownload(name)
-        val start = SystemClock.elapsedRealtime()
-        var last = 0L
-        var got = 0L
-        try {
-            dest.stream.use { stream ->
-                while (got < size) {
-                    val want = minOf(buffer.size.toLong(), size - got).toInt()
-                    val n = input.read(buffer, 0, want)
-                    if (n < 0) throw EOFException()
-                    stream.write(buffer, 0, n)
-                    got += n
-                    val now = SystemClock.elapsedRealtime()
-                    if (now - last > 250) {
-                        last = now
-                        reportProgress("গ্রহণ করা হচ্ছে", got, size, start)
-                    }
-                }
-            }
-        } catch (e: Exception) {
-            dest.discard()
-            throw e
-        }
-        dest.finish()
-        synchronized(sendLock) {
-            out.writeByte(2)
-            out.flush()
-        }
-        reportDone("সেভ হয়েছে ✅ $name", got, start)
+    private fun setReceiving(value: Boolean) {
+        receivingNow = value
+        runOnUiThread { updateButtons() }
     }
 
-    private fun sendDirect(file: File) {
+    private fun receiveFile(input: DataInputStream, out: DataOutputStream, buffer: ByteArray) {
+        val name = safeName(input.readUTF())
+        val size = input.readLong()
+        val modified = input.readLong()
+        val partial = partialFile(name, size, modified)
+        var offset = if (partial.exists()) partial.length() else 0L
+        if (offset > size) {
+            partial.delete()
+            offset = 0L
+        }
+        val free = partial.parentFile?.usableSpace ?: 0L
+        if (free < (size - offset) + (32L shl 20)) {
+            synchronized(sendLock) {
+                out.writeByte(3)
+                out.writeLong(-1L)
+                out.flush()
+            }
+            val need = sizeText(size - offset)
+            runOnUiThread { show("জায়গা নেই: কমপক্ষে $need খালি করে আবার চেষ্টা করুন") }
+            return
+        }
+        setReceiving(true)
+        val start = SystemClock.elapsedRealtime()
+        var got = offset
+        try {
+            synchronized(sendLock) {
+                out.writeByte(3)
+                out.writeLong(offset)
+                out.flush()
+            }
+            if (offset > 0) {
+                val from = sizeText(offset)
+                runOnUiThread { show("পুনরায় শুরু: $from থেকে") }
+            }
+            try {
+                var last = 0L
+                FileOutputStream(partial, true).use { stream ->
+                    while (got < size) {
+                        val want = minOf(buffer.size.toLong(), size - got).toInt()
+                        val n = input.read(buffer, 0, want)
+                        if (n < 0) throw EOFException()
+                        stream.write(buffer, 0, n)
+                        got += n
+                        val now = SystemClock.elapsedRealtime()
+                        if (now - last > 250) {
+                            last = now
+                            reportProgress("গ্রহণ করা হচ্ছে", got, size, start, offset)
+                        }
+                    }
+                }
+            } catch (e: Exception) {
+                failNote = "গ্রহণ অসম্পূর্ণ: ${sizeText(got)} / ${sizeText(size)} সংরক্ষিত আছে"
+                throw e
+            }
+            runOnUiThread { show("$folderName ফোল্ডারে সেভ হচ্ছে...") }
+            var saveOk = true
+            var message: String
+            try {
+                val saved = saveToMyShare(name) { o ->
+                    partial.inputStream().use { it.copyTo(o, 256 * 1024) }
+                }
+                partial.delete()
+                message = "সেভ হয়েছে ✅ $folderName/$saved"
+            } catch (e: Exception) {
+                saveOk = false
+                message = "সেভ করা যায়নি: ${e.message}\nজায়গা খালি করে প্রেরককে আবার সেন্ড করতে বলুন"
+            }
+            synchronized(sendLock) {
+                out.writeByte(2)
+                out.writeByte(if (saveOk) 1 else 0)
+                out.flush()
+            }
+            reportDone(message, size - offset, start)
+        } finally {
+            setReceiving(false)
+        }
+    }
+
+    private fun skipTo(input: FileInputStream, offset: Long) {
+        try {
+            input.channel.position(offset)
+        } catch (e: Exception) {
+            var left = offset
+            val junk = ByteArray(64 * 1024)
+            while (left > 0) {
+                val n = input.read(junk, 0, minOf(junk.size.toLong(), left).toInt())
+                if (n < 0) throw IOException("ফাইল ছোট হয়ে গেছে")
+                left -= n
+            }
+        }
+    }
+
+    private fun sendDirect(list: List<Item>) {
         val out = dataOut ?: return show("আগে সংযোগ করুন")
         sendingNow = true
+        failNote = ""
         progress.progress = 0
         show("পাঠানো শুরু হচ্ছে...")
         updateButtons()
         Thread {
-            val start = SystemClock.elapsedRealtime()
-            val size = file.length()
-            val latch = CountDownLatch(1)
-            ackLatch = latch
+            val total = list.size
+            var bytes = 0L
+            val begin = SystemClock.elapsedRealtime()
+            var dirty = false
             try {
-                synchronized(sendLock) {
-                    out.writeByte(1)
-                    out.writeUTF(file.name)
-                    out.writeLong(size)
-                    val buffer = ByteArray(256 * 1024)
-                    var sent = 0L
-                    var last = 0L
-                    file.inputStream().use { input ->
-                        while (true) {
-                            val n = input.read(buffer)
-                            if (n < 0) break
-                            out.write(buffer, 0, n)
-                            sent += n
-                            val now = SystemClock.elapsedRealtime()
-                            if (now - last > 250) {
-                                last = now
-                                reportProgress("পাঠানো হচ্ছে", sent, size, start)
+                for ((index, item) in list.withIndex()) {
+                    val prefix = "পাঠানো হচ্ছে (${index + 1}/$total)"
+                    val pfd = contentResolver.openFileDescriptor(item.uri, "r")
+                        ?: throw IOException("ফাইল খোলা যায়নি: ${item.name}")
+                    try {
+                        var size = pfd.statSize
+                        if (size < 0) size = item.size
+                        if (size < 0) throw IOException("ফাইলের সাইজ জানা যায়নি: ${item.name}")
+                        val offLatch = CountDownLatch(1)
+                        val ackL = CountDownLatch(1)
+                        offsetValue = 0L
+                        ackOk = false
+                        offsetLatch = offLatch
+                        ackLatch = ackL
+                        var sentFrom = 0L
+                        val start = SystemClock.elapsedRealtime()
+                        synchronized(sendLock) {
+                            dirty = true
+                            out.writeByte(1)
+                            out.writeUTF(item.name)
+                            out.writeLong(size)
+                            out.writeLong(item.modified)
+                            out.flush()
+                            if (!offLatch.await(30, TimeUnit.SECONDS)) {
+                                throw IOException("প্রাপক সাড়া দেয়নি")
                             }
+                            val offset = offsetValue
+                            if (offset < 0) throw IOException("প্রাপকের ফোনে জায়গা নেই")
+                            if (offset > size) throw IOException("অফসেট ঠিক নেই")
+                            sentFrom = offset
+                            val stream = ParcelFileDescriptor.AutoCloseInputStream(pfd)
+                            stream.use { src ->
+                                if (offset > 0) skipTo(src, offset)
+                                val buffer = ByteArray(256 * 1024)
+                                var sent = offset
+                                var last = 0L
+                                while (sent < size) {
+                                    val want = minOf(buffer.size.toLong(), size - sent).toInt()
+                                    val n = src.read(buffer, 0, want)
+                                    if (n < 0) throw IOException("ফাইল মাঝপথে বদলে গেছে: ${item.name}")
+                                    out.write(buffer, 0, n)
+                                    sent += n
+                                    val now = SystemClock.elapsedRealtime()
+                                    if (now - last > 250) {
+                                        last = now
+                                        reportProgress(prefix, sent, size, start, offset)
+                                    }
+                                }
+                            }
+                            out.flush()
                         }
+                        var acked = false
+                        var waited = 0
+                        while (!acked && waited < 600 && dataOut != null) {
+                            acked = ackL.await(1, TimeUnit.SECONDS)
+                            waited++
+                        }
+                        if (!acked) throw IOException("নিশ্চিতকরণ পাওয়া যায়নি")
+                        dirty = false
+                        if (!ackOk) {
+                            throw IOException("প্রাপকের ফোনে সেভ হয়নি। জায়গা খালি করে আবার সেন্ড করুন")
+                        }
+                        bytes += size - sentFrom
+                    } finally {
+                        try { pfd.close() } catch (e: Exception) {}
                     }
-                    out.flush()
+                    runOnUiThread {
+                        items = items - item
+                        updateFileInfo()
+                    }
                 }
-                val acked = latch.await(120, TimeUnit.SECONDS)
-                val seconds = maxOf((SystemClock.elapsedRealtime() - start) / 1000.0, 0.001)
-                val speed = size / 1048576.0 / seconds
+                val seconds = maxOf((SystemClock.elapsedRealtime() - begin) / 1000.0, 0.001)
+                val speed = bytes / 1048576.0 / seconds
                 runOnUiThread {
                     sendingNow = false
-                    if (acked) {
-                        progress.progress = 100
-                        cachedFile?.delete()
-                        cachedFile = null
-                        fileInfo.text = "কোনো ফাইল বাছাই করা হয়নি"
-                        show("ফাইল পাঠানো হয়েছে ✅\n" + "%.2f MB/s (গড়)".format(speed))
-                    } else {
-                        show("নিশ্চিতকরণ পাওয়া যায়নি। আবার চেষ্টা করুন।")
-                    }
+                    progress.progress = 100
+                    show("সব ফাইল পাঠানো হয়েছে ✅ ($total টি)\n" + "%.2f MB/s (গড়)".format(speed))
                     updateButtons()
                 }
             } catch (e: Exception) {
+                val note = "পাঠানো ব্যর্থ: ${e.message ?: "অজানা সমস্যা"}"
+                failNote = note
+                if (dirty) {
+                    try { socket?.close() } catch (x: Exception) {}
+                }
                 runOnUiThread {
                     sendingNow = false
-                    show("পাঠানো ব্যর্থ: ${e.message}")
+                    show(note + "\n" + resumeHint)
                     updateButtons()
                 }
             }
         }.start()
     }
 
-    private fun reportProgress(label: String, done: Long, total: Long, start: Long) {
+    private fun reportProgress(label: String, current: Long, total: Long, start: Long, base: Long = 0L) {
         val seconds = (SystemClock.elapsedRealtime() - start) / 1000.0
-        val mb = done / 1048576.0
-        val speed = if (seconds > 0.3) mb / seconds else 0.0
-        val percent = if (total > 0) (done * 100 / total).toInt() else 0
+        val mb = current / 1048576.0
+        val speed = if (seconds > 0.3) (current - base) / 1048576.0 / seconds else 0.0
+        val percent = if (total > 0) (current * 100 / total).toInt() else 0
         runOnUiThread {
             progress.progress = percent
             show("$label: $percent%\n" + "%.1f MB • %.2f MB/s".format(mb, speed))
         }
     }
 
-    private fun reportDone(text: String, total: Long, start: Long) {
+    private fun reportDone(text: String, transferred: Long, start: Long) {
         val seconds = maxOf((SystemClock.elapsedRealtime() - start) / 1000.0, 0.001)
-        val speed = total / 1048576.0 / seconds
+        val speed = transferred / 1048576.0 / seconds
         runOnUiThread {
             progress.progress = 100
             show(text + "\n" + "%.2f MB/s (গড়)".format(speed))
@@ -875,12 +1144,16 @@ class MainActivity : Activity() {
         serverSocket = null
         linking = false
         sendingNow = false
+        receivingNow = false
         val m = p2p
         val c = channel
         if (m != null && c != null) {
             try { m.removeGroup(c, null) } catch (e: Exception) {}
         }
-        if (announce && hadLink) show("সংযোগ বিচ্ছিন্ন")
+        if (announce && hadLink) {
+            show(if (failNote.isNotEmpty()) failNote + "\n" + resumeHint else "সংযোগ বিচ্ছিন্ন")
+        }
+        failNote = ""
         updateButtons()
     }
 
