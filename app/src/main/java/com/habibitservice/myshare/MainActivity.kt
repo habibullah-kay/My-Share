@@ -4,11 +4,14 @@ import android.Manifest.permission.*
 import android.annotation.SuppressLint
 import android.app.Activity
 import android.app.AlertDialog
+import android.app.Dialog
 import android.content.BroadcastReceiver
+import android.content.ContentUris
 import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
 import android.graphics.Color
 import android.graphics.drawable.GradientDrawable
@@ -24,8 +27,10 @@ import android.os.*
 import android.provider.DocumentsContract
 import android.provider.MediaStore
 import android.provider.OpenableColumns
+import android.provider.Settings
 import android.view.Gravity
 import android.view.View
+import android.view.ViewGroup
 import android.view.WindowManager
 import android.webkit.MimeTypeMap
 import android.widget.*
@@ -45,10 +50,15 @@ import java.net.InetSocketAddress
 import java.net.ServerSocket
 import java.net.Socket
 import java.security.MessageDigest
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 
 private data class Item(val uri: Uri, val name: String, val size: Long, val modified: Long)
+
+private class Entry(val item: Item, val subtitle: String)
 
 class MainActivity : Activity() {
     private val client by lazy { Nearby.getConnectionsClient(this) }
@@ -68,10 +78,12 @@ class MainActivity : Activity() {
     private lateinit var modeInfo: TextView
     private lateinit var progress: ProgressBar
     private lateinit var pickButton: Button
+    private lateinit var systemPickButton: Button
     private lateinit var sendButton: Button
     private lateinit var peersBox: LinearLayout
 
     private var pending: (() -> Unit)? = null
+    private var browserReload: (() -> Unit)? = null
     @Volatile private var items: List<Item> = emptyList()
     @Volatile private var sendingNow = false
     @Volatile private var receivingNow = false
@@ -156,8 +168,10 @@ class MainActivity : Activity() {
         add(root, button("⬇  গ্রহণ করুন", "#2E7D32") { withPermissions { receive() } })
         add(root, button("🔍  ফোন খুঁজুন", "#1565C0") { withPermissions { discover() } })
         add(root, peersBox)
-        pickButton = button("📁  ফাইল বাছাই করুন (একাধিক)", "#EF6C00") { pickFile() }
+        pickButton = button("📁  ফাইল বাছাই করুন", "#EF6C00") { openBrowser() }
         add(root, pickButton)
+        systemPickButton = button("🗂  অন্য জায়গা থেকে (ফাইল ম্যানেজার)", "#8D6E63") { pickFile() }
+        add(root, systemPickButton)
         add(root, fileInfo)
         sendButton = button("📤  সেন্ড করুন", "#6A1B9A") { sendFile() }
         add(root, sendButton)
@@ -185,6 +199,11 @@ class MainActivity : Activity() {
             }
             receiverRegistered = true
         }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        browserReload?.invoke()
     }
 
     // ---------- UI সাহায্যকারী ----------
@@ -231,6 +250,7 @@ class MainActivity : Activity() {
     private fun updateButtons() {
         val busy = sendingId != null || sendingNow || receivingNow
         setEnabledLook(pickButton, !busy)
+        setEnabledLook(systemPickButton, !busy)
         setEnabledLook(sendButton, !busy && items.isNotEmpty() && isReady())
     }
 
@@ -303,9 +323,24 @@ class MainActivity : Activity() {
         }
     }
 
+    private fun mediaPermissions(): Array<String> =
+        if (Build.VERSION.SDK_INT >= 33) {
+            arrayOf(READ_MEDIA_IMAGES, READ_MEDIA_VIDEO, READ_MEDIA_AUDIO)
+        } else {
+            arrayOf(READ_EXTERNAL_STORAGE)
+        }
+
     override fun onRequestPermissionsResult(
         requestCode: Int, permissions: Array<out String>, grantResults: IntArray
     ) {
+        if (requestCode == 3) {
+            if (grantResults.any { it == PackageManager.PERMISSION_GRANTED }) {
+                showBrowser()
+            } else {
+                show("ফাইল দেখার অনুমতি Allow করুন")
+            }
+            return
+        }
         if (grantResults.isNotEmpty() &&
             grantResults.all { it == PackageManager.PERMISSION_GRANTED }
         ) pending?.invoke() else show("সব পারমিশন Allow করুন")
@@ -323,6 +358,24 @@ class MainActivity : Activity() {
         }
         if (!on) show("Location (GPS) চালু করুন, তারপর আবার চেষ্টা করুন")
         return on
+    }
+
+    @SuppressLint("InlinedApi")
+    private fun openAllFilesSettings() {
+        try {
+            startActivity(
+                Intent(
+                    Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,
+                    Uri.parse("package:$packageName")
+                )
+            )
+        } catch (e: Exception) {
+            try {
+                startActivity(Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION))
+            } catch (x: Exception) {
+                show("ফোনের সেটিংসে গিয়ে MyShare-কে 'সব ফাইলের অনুমতি' দিন")
+            }
+        }
     }
 
     // ---------- রিসেট ----------
@@ -368,7 +421,352 @@ class MainActivity : Activity() {
         } else nearbyDiscover()
     }
 
-    // ---------- ফাইল বাছাই ----------
+    // ---------- অ্যাপের ভেতরের ফাইল ব্রাউজার ----------
+
+    private fun openBrowser() {
+        val need = mediaPermissions().filter {
+            checkSelfPermission(it) != PackageManager.PERMISSION_GRANTED
+        }
+        if (need.isEmpty()) showBrowser() else requestPermissions(need.toTypedArray(), 3)
+    }
+
+    private fun dateText(ms: Long): String =
+        if (ms <= 0) "" else SimpleDateFormat("dd/MM/yyyy", Locale.getDefault()).format(Date(ms))
+
+    private fun subtitleOf(size: Long, modified: Long): String {
+        val date = dateText(modified)
+        return if (date.isEmpty()) sizeText(size) else "${sizeText(size)} • $date"
+    }
+
+    private fun loadCategory(which: Int): List<Entry> = when (which) {
+        0 -> queryMedia(MediaStore.Images.Media.EXTERNAL_CONTENT_URI)
+        1 -> queryMedia(MediaStore.Video.Media.EXTERNAL_CONTENT_URI)
+        2 -> queryMedia(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI)
+        3 -> queryDocs()
+        else -> queryApps()
+    }
+
+    private fun queryMedia(collection: Uri): List<Entry> {
+        val out = ArrayList<Entry>()
+        val projection = arrayOf(
+            MediaStore.MediaColumns._ID,
+            MediaStore.MediaColumns.DISPLAY_NAME,
+            MediaStore.MediaColumns.SIZE,
+            MediaStore.MediaColumns.DATE_MODIFIED
+        )
+        contentResolver.query(
+            collection, projection, null, null,
+            MediaStore.MediaColumns.DATE_MODIFIED + " DESC"
+        )?.use { c ->
+            val idIdx = c.getColumnIndexOrThrow(MediaStore.MediaColumns._ID)
+            val nameIdx = c.getColumnIndexOrThrow(MediaStore.MediaColumns.DISPLAY_NAME)
+            val sizeIdx = c.getColumnIndexOrThrow(MediaStore.MediaColumns.SIZE)
+            val dateIdx = c.getColumnIndexOrThrow(MediaStore.MediaColumns.DATE_MODIFIED)
+            while (c.moveToNext()) {
+                val name = c.getString(nameIdx)
+                val size = c.getLong(sizeIdx)
+                val modified = c.getLong(dateIdx) * 1000
+                if (name != null && size > 0) {
+                    val uri = ContentUris.withAppendedId(collection, c.getLong(idIdx))
+                    out += Entry(Item(uri, safeName(name), size, modified), subtitleOf(size, modified))
+                }
+            }
+        }
+        return out
+    }
+
+    @Suppress("DEPRECATION")
+    private fun queryDocs(): List<Entry> {
+        val out = ArrayList<Entry>()
+        val exts = listOf(
+            "pdf", "doc", "docx", "xls", "xlsx", "ppt", "pptx", "txt", "csv",
+            "rtf", "odt", "ods", "odp", "epub", "zip", "rar", "7z"
+        )
+        val nameColumn = MediaStore.MediaColumns.DISPLAY_NAME
+        val where = "(" + exts.joinToString(" OR ") { "LOWER($nameColumn) LIKE ?" } +
+            ") AND " + MediaStore.MediaColumns.SIZE + " > 0"
+        val args = exts.map { "%." + it }.toTypedArray()
+        val collection = MediaStore.Files.getContentUri("external")
+        val projection = arrayOf(
+            MediaStore.MediaColumns._ID,
+            MediaStore.MediaColumns.DISPLAY_NAME,
+            MediaStore.MediaColumns.SIZE,
+            MediaStore.MediaColumns.DATE_MODIFIED,
+            MediaStore.MediaColumns.DATA
+        )
+        contentResolver.query(
+            collection, projection, where, args,
+            MediaStore.MediaColumns.DATE_MODIFIED + " DESC"
+        )?.use { c ->
+            val idIdx = c.getColumnIndexOrThrow(MediaStore.MediaColumns._ID)
+            val nameIdx = c.getColumnIndexOrThrow(MediaStore.MediaColumns.DISPLAY_NAME)
+            val sizeIdx = c.getColumnIndexOrThrow(MediaStore.MediaColumns.SIZE)
+            val dateIdx = c.getColumnIndexOrThrow(MediaStore.MediaColumns.DATE_MODIFIED)
+            val dataIdx = c.getColumnIndexOrThrow(MediaStore.MediaColumns.DATA)
+            while (c.moveToNext()) {
+                val name = c.getString(nameIdx)
+                val path = c.getString(dataIdx)
+                var size = c.getLong(sizeIdx)
+                var modified = c.getLong(dateIdx) * 1000
+                var uri: Uri = ContentUris.withAppendedId(collection, c.getLong(idIdx))
+                var ok = name != null
+                if (ok && Build.VERSION.SDK_INT >= 30) {
+                    val f = if (path != null) File(path) else null
+                    if (f != null && f.isFile && f.canRead()) {
+                        uri = Uri.fromFile(f)
+                        size = f.length()
+                        modified = f.lastModified()
+                    } else {
+                        ok = false
+                    }
+                }
+                if (ok && name != null) {
+                    out += Entry(Item(uri, safeName(name), size, modified), subtitleOf(size, modified))
+                }
+            }
+        }
+        return out
+    }
+
+    @Suppress("DEPRECATION")
+    private fun queryApps(): List<Entry> {
+        val pm = packageManager
+        val out = ArrayList<Entry>()
+        for (info in pm.getInstalledApplications(0)) {
+            val system = (info.flags and ApplicationInfo.FLAG_SYSTEM) != 0
+            val updated = (info.flags and ApplicationInfo.FLAG_UPDATED_SYSTEM_APP) != 0
+            if (system && !updated) continue
+            val file = File(info.sourceDir ?: "")
+            if (!file.isFile || !file.canRead()) continue
+            val appName = pm.getApplicationLabel(info).toString()
+            val split = info.splitSourceDirs?.isNotEmpty() == true
+            val size = file.length()
+            val modified = file.lastModified()
+            var subtitle = subtitleOf(size, modified)
+            if (split) subtitle += " • ⚠ স্প্লিট অ্যাপ"
+            out += Entry(Item(Uri.fromFile(file), safeName(appName) + ".apk", size, modified), subtitle)
+        }
+        return out.sortedBy { it.item.name.lowercase() }
+    }
+
+    private fun showBrowser() {
+        val dialog = Dialog(this, android.R.style.Theme_DeviceDefault_Light_NoActionBar)
+        val picked = LinkedHashMap<String, Item>()
+        var entries: List<Entry> = emptyList()
+        var tab = 0
+        var generation = 0
+
+        val root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(Color.WHITE)
+            fitsSystemWindows = true
+        }
+        val header = TextView(this).apply {
+            text = "ফাইল বাছাই করুন"
+            textSize = 20f
+            setTextColor(Color.parseColor("#1565C0"))
+            setPadding(dp(16), dp(14), dp(16), dp(8))
+        }
+        val tabRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            setPadding(dp(12), dp(4), dp(12), dp(8))
+        }
+        val tabScroll = HorizontalScrollView(this).apply {
+            isHorizontalScrollBarEnabled = false
+            addView(tabRow)
+        }
+        val captions = listOf("🖼 ছবি", "🎬 ভিডিও", "🎵 অডিও", "📄 ডকুমেন্ট", "📱 অ্যাপ")
+        val tabButtons = captions.map { caption ->
+            Button(this).apply {
+                text = caption
+                isAllCaps = false
+                textSize = 15f
+                minHeight = 0
+                minimumHeight = 0
+                setPadding(dp(14), dp(6), dp(14), dp(6))
+            }
+        }
+        for (b in tabButtons) {
+            val lp = LinearLayout.LayoutParams(-2, dp(44))
+            lp.rightMargin = dp(8)
+            tabRow.addView(b, lp)
+        }
+
+        val list = ListView(this).apply { divider = null }
+        val message = TextView(this).apply {
+            textSize = 16f
+            gravity = Gravity.CENTER
+            setTextColor(Color.parseColor("#546E7A"))
+            setPadding(dp(24), dp(24), dp(24), dp(12))
+        }
+        val permButton = button("🔓  সব ফাইলের অনুমতি দিন", "#2E7D32") { openAllFilesSettings() }
+        val emptyBox = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER
+            addView(message, LinearLayout.LayoutParams(-1, -2))
+            val lp = LinearLayout.LayoutParams(-1, -2)
+            lp.leftMargin = dp(24)
+            lp.rightMargin = dp(24)
+            addView(permButton, lp)
+        }
+        val frame = FrameLayout(this).apply {
+            addView(list, FrameLayout.LayoutParams(-1, -1))
+            addView(emptyBox, FrameLayout.LayoutParams(-1, -1))
+        }
+        val summary = TextView(this).apply {
+            textSize = 16f
+            gravity = Gravity.CENTER
+            setTextColor(Color.parseColor("#263238"))
+            setBackgroundColor(Color.parseColor("#FFF3E0"))
+            setPadding(dp(12), dp(12), dp(12), dp(12))
+        }
+
+        val adapter = object : BaseAdapter() {
+            override fun getCount() = entries.size
+            override fun getItem(position: Int): Any = entries[position]
+            override fun getItemId(position: Int) = position.toLong()
+            override fun getView(position: Int, convertView: View?, parent: ViewGroup?): View {
+                val row = (convertView as? TextView) ?: TextView(this@MainActivity).apply {
+                    textSize = 16f
+                    setTextColor(Color.parseColor("#263238"))
+                    setPadding(dp(16), dp(12), dp(16), dp(12))
+                }
+                val e = entries[position]
+                val on = picked.containsKey(e.item.uri.toString())
+                row.text = (if (on) "✅  " else "⬜  ") + e.item.name + "\n      " + e.subtitle
+                row.setBackgroundColor(if (on) Color.parseColor("#E3F2FD") else Color.WHITE)
+                return row
+            }
+        }
+        list.adapter = adapter
+
+        fun updateSummary() {
+            val total = picked.values.sumOf { maxOf(it.size, 0L) }
+            summary.text = "নির্বাচিত: ${picked.size} টি (${sizeText(total)})"
+        }
+
+        fun styleTabs() {
+            tabButtons.forEachIndexed { i, b ->
+                val on = i == tab
+                b.background = rounded(if (on) "#1565C0" else "#ECEFF1")
+                b.setTextColor(if (on) Color.WHITE else Color.parseColor("#263238"))
+            }
+        }
+
+        fun load() {
+            generation++
+            val mine = generation
+            entries = emptyList()
+            adapter.notifyDataSetChanged()
+            list.visibility = View.GONE
+            emptyBox.visibility = View.VISIBLE
+            permButton.visibility = View.GONE
+            message.text = "লোড হচ্ছে..."
+            if (tab == 3 && Build.VERSION.SDK_INT >= 30 && !Environment.isExternalStorageManager()) {
+                message.text = "ডকুমেন্ট ও জিপ ফাইল দেখতে 'সব ফাইলের অনুমতি' লাগবে। নিচের বাটন চেপে অনুমতি দিয়ে ফিরে আসুন।"
+                permButton.visibility = View.VISIBLE
+                return
+            }
+            val which = tab
+            Thread {
+                val result = try {
+                    loadCategory(which)
+                } catch (e: Exception) {
+                    emptyList<Entry>()
+                }
+                runOnUiThread {
+                    if (mine == generation) {
+                        entries = result
+                        adapter.notifyDataSetChanged()
+                        if (result.isEmpty()) {
+                            message.text = if (which == 3) {
+                                "কিছু পাওয়া যায়নি। না পেলে 'অন্য জায়গা থেকে' বাটন ব্যবহার করুন।"
+                            } else {
+                                "কিছু পাওয়া যায়নি (অনুমতি দেওয়া আছে কিনা দেখুন)"
+                            }
+                        } else {
+                            list.visibility = View.VISIBLE
+                            emptyBox.visibility = View.GONE
+                        }
+                    }
+                }
+            }.start()
+        }
+
+        tabButtons.forEachIndexed { index, b ->
+            b.setOnClickListener {
+                tab = index
+                styleTabs()
+                load()
+            }
+        }
+
+        list.setOnItemClickListener { _, _, position, _ ->
+            val e = entries[position]
+            val key = e.item.uri.toString()
+            if (picked.containsKey(key)) {
+                picked.remove(key)
+            } else {
+                picked[key] = e.item
+            }
+            adapter.notifyDataSetChanged()
+            updateSummary()
+        }
+
+        val allButton = button("☑ সব", "#00838F") {
+            val keys = entries.map { it.item.uri.toString() }
+            val allOn = keys.isNotEmpty() && keys.all { picked.containsKey(it) }
+            if (allOn) {
+                keys.forEach { picked.remove(it) }
+            } else {
+                entries.forEach { picked[it.item.uri.toString()] = it.item }
+            }
+            adapter.notifyDataSetChanged()
+            updateSummary()
+        }
+        val cancelButton = button("✖ বাতিল", "#78909C") { dialog.dismiss() }
+        val okButton = button("✔ নিশ্চিত", "#2E7D32") {
+            if (picked.isEmpty()) {
+                Toast.makeText(this@MainActivity, "আগে কিছু বাছাই করুন", Toast.LENGTH_SHORT).show()
+            } else {
+                items = picked.values.toList()
+                updateFileInfo()
+                updateButtons()
+                dialog.dismiss()
+            }
+        }
+        val bottom = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            setPadding(dp(8), dp(8), dp(8), dp(8))
+        }
+        for (b in listOf(allButton, cancelButton, okButton)) {
+            b.textSize = 15f
+            val lp = LinearLayout.LayoutParams(0, -2, 1f)
+            lp.leftMargin = dp(4)
+            lp.rightMargin = dp(4)
+            bottom.addView(b, lp)
+        }
+
+        root.addView(header)
+        root.addView(tabScroll)
+        root.addView(frame, LinearLayout.LayoutParams(-1, 0, 1f))
+        root.addView(summary, LinearLayout.LayoutParams(-1, -2))
+        root.addView(bottom, LinearLayout.LayoutParams(-1, -2))
+
+        browserReload = { load() }
+        dialog.setOnDismissListener { browserReload = null }
+        dialog.setContentView(root)
+        dialog.window?.setLayout(
+            WindowManager.LayoutParams.MATCH_PARENT,
+            WindowManager.LayoutParams.MATCH_PARENT
+        )
+        dialog.show()
+        styleTabs()
+        updateSummary()
+        load()
+    }
+
+    // ---------- সিস্টেম ফাইল-পিকার ----------
 
     private fun pickFile() {
         val intent = Intent(Intent.ACTION_OPEN_DOCUMENT)
