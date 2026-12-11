@@ -1,17 +1,18 @@
+
 package com.habibitservice.myshare
 
+import android.animation.ValueAnimator
 import android.content.Context
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.SweepGradient
+import android.net.Uri
 import android.view.View
 import android.view.animation.LinearInterpolator
-import android.animation.ValueAnimator
 import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.TextView
-import android.net.Uri
 import kotlin.math.cos
 import kotlin.math.sin
 
@@ -31,7 +32,6 @@ internal class Entry(
 )
 
 internal class Square(context: Context) : FrameLayout(context) {
-
     override fun onMeasure(
         widthMeasureSpec: Int,
         heightMeasureSpec: Int
