@@ -34,7 +34,6 @@ internal fun MainActivity.safeName(raw: String): String {
             s.take(150)
         }
     }
-
     return s
 }
 
@@ -48,7 +47,6 @@ internal fun MainActivity.fileName(uri: Uri): String {
         }
     } catch (_: Exception) {
     }
-
     return "file_${System.currentTimeMillis()}"
 }
 
@@ -56,14 +54,12 @@ internal fun MainActivity.fileSize(uri: Uri): Long {
     try {
         contentResolver.query(uri, null, null, null, null)?.use {
             val column = it.getColumnIndex(OpenableColumns.SIZE)
-
             if (column >= 0 && it.moveToFirst() && !it.isNull(column)) {
                 return it.getLong(column)
             }
         }
     } catch (_: Exception) {
     }
-
     return -1L
 }
 
@@ -73,23 +69,18 @@ internal fun MainActivity.fileModified(uri: Uri): Long {
             val column = it.getColumnIndex(
                 DocumentsContract.Document.COLUMN_LAST_MODIFIED
             )
-
             if (column >= 0 && it.moveToFirst() && !it.isNull(column)) {
                 return it.getLong(column)
             }
         }
     } catch (_: Exception) {
     }
-
     return 0L
 }
-
-// অসম্পূর্ণ ফাইল সংরক্ষণ
 
 internal fun MainActivity.partialDir(): File {
     val base = getExternalFilesDir("partial")
         ?: File(filesDir, "partial")
-
     base.mkdirs()
     return base
 }
@@ -111,9 +102,7 @@ internal fun MainActivity.partialFile(
 
 internal fun MainActivity.cleanOldPartials() {
     try {
-        val limit = System.currentTimeMillis() -
-            7L * 24 * 3600 * 1000
-
+        val limit = System.currentTimeMillis() - 7L * 24 * 3600 * 1000
         partialDir().listFiles()?.forEach {
             if (it.lastModified() < limit) it.delete()
         }
@@ -124,37 +113,28 @@ internal fun MainActivity.cleanOldPartials() {
 internal fun MainActivity.clearPartials() {
     val files = partialDir().listFiles() ?: emptyArray()
     val total = files.sumOf { it.length() }
-
     files.forEach { it.delete() }
-
     show("অসম্পূর্ণ ফাইল মুছেছে: ${files.size} টি (${sizeText(total)})")
 }
-
-// ফাইলের নাম একই হলে নতুন নাম তৈরি
 
 internal fun MainActivity.uniqueFile(
     dir: File,
     name: String
 ): File {
     var file = File(dir, name)
-
     if (!file.exists()) return file
 
     val dot = name.lastIndexOf('.')
     val base = if (dot > 0) name.substring(0, dot) else name
     val ext = if (dot > 0) name.substring(dot) else ""
-
     var i = 1
 
     while (file.exists()) {
         file = File(dir, "$base ($i)$ext")
         i++
     }
-
     return file
 }
-
-// Download/My Share ফোল্ডারে ফাইল সেভ
 
 @Suppress("DEPRECATION")
 internal fun MainActivity.saveToMyShare(
@@ -165,7 +145,6 @@ internal fun MainActivity.saveToMyShare(
 
     if (Build.VERSION.SDK_INT >= 29) {
         val ext = name.substringAfterLast('.', "").lowercase()
-
         val mime = MimeTypeMap.getSingleton()
             .getMimeTypeFromExtension(ext)
             ?: "application/octet-stream"
@@ -194,17 +173,14 @@ internal fun MainActivity.saveToMyShare(
             val finished = ContentValues().apply {
                 put(MediaStore.Downloads.IS_PENDING, 0)
             }
-
             contentResolver.update(uri, finished, null, null)
         } catch (e: Exception) {
             try {
                 contentResolver.delete(uri, null, null)
             } catch (_: Exception) {
             }
-
             throw e
         }
-
         return name
     }
 
@@ -236,6 +212,5 @@ internal fun MainActivity.saveToMyShare(
         null,
         null
     )
-
     return target.name
 }
