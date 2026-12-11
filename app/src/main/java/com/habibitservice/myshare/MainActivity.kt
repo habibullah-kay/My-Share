@@ -1,10 +1,12 @@
 package com.habibitservice.myshare
 
 import android.Manifest.permission.*
+import android.animation.ObjectAnimator
+import android.animation.PropertyValuesHolder
+import android.animation.ValueAnimator
 import android.annotation.SuppressLint
 import android.app.Activity
 import android.app.AlertDialog
-import android.app.Dialog
 import android.content.BroadcastReceiver
 import android.content.ContentUris
 import android.content.ContentValues
@@ -13,7 +15,13 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
+import android.graphics.Bitmap
+import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.Paint
+import android.graphics.SweepGradient
+import android.graphics.Typeface
+import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.GradientDrawable
 import android.location.LocationManager
 import android.media.MediaScannerConnection
@@ -23,19 +31,40 @@ import android.net.wifi.p2p.WifiP2pConfig
 import android.net.wifi.p2p.WifiP2pDevice
 import android.net.wifi.p2p.WifiP2pInfo
 import android.net.wifi.p2p.WifiP2pManager
-import android.os.*
+import android.os.Build
+import android.os.Bundle
+import android.os.Environment
+import android.os.Looper
+import android.os.ParcelFileDescriptor
+import android.os.SystemClock
 import android.provider.DocumentsContract
 import android.provider.MediaStore
 import android.provider.OpenableColumns
 import android.provider.Settings
+import android.text.TextUtils
+import android.util.LruCache
+import android.util.Size
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
+import android.view.ViewOutlineProvider
 import android.view.WindowManager
+import android.view.animation.AccelerateDecelerateInterpolator
+import android.view.animation.LinearInterpolator
 import android.webkit.MimeTypeMap
-import android.widget.*
+import android.widget.BaseAdapter
+import android.widget.FrameLayout
+import android.widget.GridView
+import android.widget.HorizontalScrollView
+import android.widget.ImageView
+import android.widget.LinearLayout
+import android.widget.ScrollView
+import android.widget.TextView
+import android.widget.Toast
 import com.google.android.gms.nearby.Nearby
 import com.google.android.gms.nearby.connection.*
+import org.json.JSONArray
+import org.json.JSONObject
 import java.io.BufferedInputStream
 import java.io.BufferedOutputStream
 import java.io.DataInputStream
@@ -54,36 +83,161 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
+import kotlin.math.cos
+import kotlin.math.sin
 
 private data class Item(val uri: Uri, val name: String, val size: Long, val modified: Long)
 
-private class Entry(val item: Item, val subtitle: String)
+private class Entry(
+    val item: Item,
+    val subtitle: String,
+    val kind: Int,
+    val mediaId: Long = -1L,
+    val pkg: String? = null
+)
+
+private class Square(context: Context) : FrameLayout(context) {
+    override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+        super.onMeasure(widthMeasureSpec, widthMeasureSpec)
+    }
+}
+
+private class Cell(
+    val root: Square,
+    val tile: FrameLayout,
+    val img: ImageView,
+    val glyph: TextView,
+    val label: TextView,
+    val badge: TextView
+)
+
+private class Bar(context: Context) : View(context) {
+    var value = 0f
+        set(v) {
+            field = v.coerceIn(0f, 1f)
+            invalidate()
+        }
+    private val track = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#CFE8D5") }
+    private val fill = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#22C55E") }
+
+    override fun onDraw(c: Canvas) {
+        val h = height.toFloat()
+        val r = h / 2f
+        c.drawRoundRect(0f, 0f, width.toFloat(), h, r, r, track)
+        val w = width * value
+        if (w > 0f) c.drawRoundRect(0f, 0f, maxOf(w, h), h, r, r, fill)
+    }
+}
+
+private class RadarView(context: Context) : View(context) {
+    private var angle = 0f
+    private var animator: ValueAnimator? = null
+    private val ring = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeWidth = 3f
+        color = Color.parseColor("#6669F0AE")
+    }
+    private val sweep = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val dot = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#B9F6CA") }
+    private val core = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#3300E676") }
+    private val spots = arrayOf(
+        floatArrayOf(20f, 0.55f), floatArrayOf(75f, 0.85f), floatArrayOf(140f, 0.7f),
+        floatArrayOf(200f, 0.9f), floatArrayOf(255f, 0.5f), floatArrayOf(320f, 0.78f)
+    )
+
+    override fun onSizeChanged(w: Int, h: Int, ow: Int, oh: Int) {
+        super.onSizeChanged(w, h, ow, oh)
+        sweep.shader = SweepGradient(
+            w / 2f, h / 2f,
+            intArrayOf(Color.TRANSPARENT, Color.parseColor("#AA00E676")),
+            floatArrayOf(0.72f, 1f)
+        )
+    }
+
+    override fun onAttachedToWindow() {
+        super.onAttachedToWindow()
+        animator = ValueAnimator.ofFloat(0f, 360f).apply {
+            duration = 2600
+            repeatCount = ValueAnimator.INFINITE
+            interpolator = LinearInterpolator()
+            addUpdateListener {
+                angle = it.animatedValue as Float
+                invalidate()
+            }
+            start()
+        }
+    }
+
+    override fun onDetachedFromWindow() {
+        animator?.cancel()
+        animator = null
+        super.onDetachedFromWindow()
+    }
+
+    override fun onDraw(c: Canvas) {
+        val cx = width / 2f
+        val cy = height / 2f
+        val r = minOf(cx, cy) - 4f
+        for (i in 1..4) c.drawCircle(cx, cy, r * i / 4f, ring)
+        c.drawCircle(cx, cy, r * 0.28f, core)
+        c.save()
+        c.rotate(angle, cx, cy)
+        c.drawCircle(cx, cy, r, sweep)
+        c.restore()
+        for (s in spots) {
+            val rad = Math.toRadians(s[0].toDouble())
+            val pulse = 0.5 + 0.5 * sin(Math.toRadians((angle + s[0]).toDouble()))
+            dot.alpha = (60 + 195 * pulse).toInt().coerceIn(0, 255)
+            c.drawCircle(
+                cx + (r * s[1] * cos(rad)).toFloat(),
+                cy + (r * s[1] * sin(rad)).toFloat(),
+                7f, dot
+            )
+        }
+    }
+}
 
 class MainActivity : Activity() {
+    private val appTitle = "My Share"
     private val client by lazy { Nearby.getConnectionsClient(this) }
     private val serviceId = "com.habibitservice.myshare"
     private val port = 8988
     private val folderName = "My Share"
-    private val resumeHint = "আবার সংযোগ করে সেন্ড চাপলে যেখানে থেমেছিল সেখান থেকে চলবে"
+    private val resumeHint = "আবার সংযোগ করে Send চাপলে যেখানে থেমেছিল সেখান থেকে চলবে"
     private val prefs by lazy { getSharedPreferences("settings", MODE_PRIVATE) }
     private val hasDirect by lazy {
         packageManager.hasSystemFeature(PackageManager.FEATURE_WIFI_DIRECT)
     }
     private var useDirect = true
 
-    private lateinit var status: TextView
-    private lateinit var fileInfo: TextView
-    private lateinit var qualityInfo: TextView
-    private lateinit var modeInfo: TextView
-    private lateinit var progress: ProgressBar
-    private lateinit var pickButton: Button
-    private lateinit var systemPickButton: Button
-    private lateinit var sendButton: Button
-    private lateinit var peersBox: LinearLayout
+    private lateinit var host: FrameLayout
+    private lateinit var overlay: FrameLayout
+    private var screen = ""
+    private var role = 0 // 0 কিছু না, 1 পাঠাচ্ছি, 2 নিচ্ছি, 3 শুধু সংযোগ
+    @Volatile private var lastMessage = ""
+    private val thumbs = LruCache<String, Bitmap>(120)
+    private val pool = Executors.newFixedThreadPool(4)
+
+    private var homeTitle: TextView? = null
+    private var homeSub: TextView? = null
+    private var radarSub: TextView? = null
+    private var peersBox: LinearLayout? = null
+    private var tTitle: TextView? = null
+    private var tFiles: TextView? = null
+    private var tSize: TextView? = null
+    private var tSpeed: TextView? = null
+    private var tDone: TextView? = null
+    private var tLeft: TextView? = null
+    private var tName: TextView? = null
+    private var tNote: TextView? = null
+    private var tBar: Bar? = null
+    private var selectReload: (() -> Unit)? = null
+    private var selectRefresh: (() -> Unit)? = null
 
     private var pending: (() -> Unit)? = null
-    private var browserReload: (() -> Unit)? = null
+    private val picked = LinkedHashMap<String, Item>()
     @Volatile private var items: List<Item> = emptyList()
     @Volatile private var sendingNow = false
     @Volatile private var receivingNow = false
@@ -95,7 +249,9 @@ class MainActivity : Activity() {
     private var nearbyQueue = mutableListOf<Item>()
     private var nearbyTotal = 0
     private var nearbyDone = 0
-    private var nearbyLastDetail = ""
+    private var nearbyTotalBytes = 0L
+    private var nearbyDoneBytes = 0L
+    private var nearbyLastSpeed = 0.0
     private val names = mutableMapOf<Long, String>()
     private val incoming = mutableMapOf<Long, Payload>()
     private val done = mutableSetOf<Long>()
@@ -133,6 +289,8 @@ class MainActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        window.statusBarColor = Color.parseColor("#0A4B27")
+        window.navigationBarColor = Color.parseColor("#0A4B27")
         useDirect = hasDirect && prefs.getBoolean("direct", true)
 
         Thread {
@@ -140,49 +298,16 @@ class MainActivity : Activity() {
             cleanOldPartials()
         }.start()
 
-        val root = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(dp(20), dp(24), dp(20), dp(24))
-        }
-        val title = TextView(this).apply {
-            text = "MyShare"
-            textSize = 30f
-            gravity = Gravity.CENTER
-            setTextColor(Color.parseColor("#1565C0"))
-        }
-        modeInfo = label("", "#EDE7F6")
-        status = label("ফাইল পাঠাতে বা গ্রহণ করতে বাটন চাপুন", "#E3F2FD")
-        qualityInfo = label("সংযোগের মান: -", "#E8F5E9")
-        fileInfo = label("কোনো ফাইল বাছাই করা হয়নি", "#FFF3E0")
-        progress = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal)
-        progress.max = 100
-        progress.minimumHeight = dp(24)
-        peersBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-
-        root.addView(title)
-        add(root, button("⚙  সেটিংস", "#546E7A") { openSettings() })
-        add(root, modeInfo)
-        add(root, status)
-        add(root, qualityInfo)
-        add(root, progress)
-        add(root, button("⬇  গ্রহণ করুন", "#2E7D32") { withPermissions { receive() } })
-        add(root, button("🔍  ফোন খুঁজুন", "#1565C0") { withPermissions { discover() } })
-        add(root, peersBox)
-        pickButton = button("📁  ফাইল বাছাই করুন", "#EF6C00") { openBrowser() }
-        add(root, pickButton)
-        systemPickButton = button("🗂  অন্য জায়গা থেকে (ফাইল ম্যানেজার)", "#8D6E63") { pickFile() }
-        add(root, systemPickButton)
-        add(root, fileInfo)
-        sendButton = button("📤  সেন্ড করুন", "#6A1B9A") { sendFile() }
-        add(root, sendButton)
-        updateModeLabel()
-        updateButtons()
-
-        setContentView(ScrollView(this).apply {
+        val rootFrame = FrameLayout(this).apply {
             fitsSystemWindows = true
-            setBackgroundColor(Color.WHITE)
-            addView(root)
-        })
+            background = gradient("#1FA64F", "#0A4B27", 0)
+        }
+        host = FrameLayout(this)
+        overlay = FrameLayout(this)
+        rootFrame.addView(host, FrameLayout.LayoutParams(-1, -1))
+        rootFrame.addView(overlay, FrameLayout.LayoutParams(-1, -1))
+        setContentView(rootFrame)
+        showHome()
 
         if (hasDirect) {
             p2p = getSystemService(Context.WIFI_P2P_SERVICE) as? WifiP2pManager
@@ -203,81 +328,610 @@ class MainActivity : Activity() {
 
     override fun onResume() {
         super.onResume()
-        browserReload?.invoke()
+        selectReload?.invoke()
     }
 
-    // ---------- UI সাহায্যকারী ----------
-
-    private fun dp(value: Int) = (value * resources.displayMetrics.density).toInt()
-
-    private fun rounded(color: String) = GradientDrawable().apply {
-        setColor(Color.parseColor(color))
-        cornerRadius = dp(16).toFloat()
+    @Suppress("OVERRIDE_DEPRECATION")
+    override fun onBackPressed() {
+        when (screen) {
+            "home" -> super.onBackPressed()
+            "radar" -> cancelAll()
+            "transfer" -> {
+                if (sendingNow || receivingNow || sendingId != null) confirmCancel() else showHome()
+            }
+            else -> showHome()
+        }
     }
 
-    private fun label(value: String, color: String) = TextView(this).apply {
-        text = value
-        textSize = 16f
-        gravity = Gravity.CENTER
-        setTextColor(Color.parseColor("#263238"))
-        setPadding(dp(16), dp(18), dp(16), dp(18))
-        background = rounded(color)
+    // ---------- ডিজাইন সাহায্যকারী ----------
+
+    private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
+
+    private fun solid(color: String, radius: Int, stroke: String? = null, strokeDp: Int = 0) =
+        GradientDrawable().apply {
+            setColor(Color.parseColor(color))
+            cornerRadius = dp(radius).toFloat()
+            if (stroke != null) setStroke(dp(strokeDp), Color.parseColor(stroke))
+        }
+
+    private fun gradient(top: String, bottom: String, radius: Int) =
+        GradientDrawable(
+            GradientDrawable.Orientation.TOP_BOTTOM,
+            intArrayOf(Color.parseColor(top), Color.parseColor(bottom))
+        ).apply { cornerRadius = dp(radius).toFloat() }
+
+    private fun tv(text: String, size: Float, color: String, bold: Boolean = false): TextView =
+        TextView(this).apply {
+            this.text = text
+            textSize = size
+            setTextColor(Color.parseColor(color))
+            if (bold) setTypeface(typeface, Typeface.BOLD)
+        }
+
+    private fun lp(w: Int, h: Int, weight: Float = 0f) = LinearLayout.LayoutParams(w, h, weight)
+
+    private fun pill(label: String, top: String, bottom: String, action: () -> Unit): TextView =
+        tv(label, 18f, "#FFFFFF", true).apply {
+            gravity = Gravity.CENTER
+            background = gradient(top, bottom, 28)
+            setPadding(dp(20), dp(15), dp(20), dp(15))
+            setOnClickListener { action() }
+        }
+
+    private fun iconButton(glyph: String, action: () -> Unit): TextView =
+        tv(glyph, 20f, "#FFFFFF").apply {
+            gravity = Gravity.CENTER
+            background = solid("#33FFFFFF", 22)
+            layoutParams = LinearLayout.LayoutParams(dp(44), dp(44)).apply { leftMargin = dp(8) }
+            setOnClickListener { action() }
+        }
+
+    private fun loop(v: View, a: ObjectAnimator) {
+        a.repeatCount = ValueAnimator.INFINITE
+        a.repeatMode = ValueAnimator.REVERSE
+        v.addOnAttachStateChangeListener(object : View.OnAttachStateChangeListener {
+            override fun onViewAttachedToWindow(x: View) {
+                if (!a.isStarted) a.start()
+            }
+
+            override fun onViewDetachedFromWindow(x: View) {
+                a.cancel()
+            }
+        })
+        a.start()
     }
 
-    private fun add(parent: LinearLayout, view: View) {
-        val params = LinearLayout.LayoutParams(-1, -2)
-        params.topMargin = dp(14)
-        parent.addView(view, params)
+    private fun pulse(v: View) {
+        loop(
+            v,
+            ObjectAnimator.ofPropertyValuesHolder(
+                v,
+                PropertyValuesHolder.ofFloat("scaleX", 1f, 1.18f),
+                PropertyValuesHolder.ofFloat("scaleY", 1f, 1.18f)
+            ).setDuration(800)
+        )
     }
 
-    private fun button(value: String, color: String, action: () -> Unit) = Button(this).apply {
-        text = value
-        textSize = 17f
-        isAllCaps = false
-        setTextColor(Color.WHITE)
-        background = rounded(color)
-        setPadding(dp(16), dp(16), dp(16), dp(16))
-        setOnClickListener { action() }
-    }
-
-    private fun setEnabledLook(button: Button, enabled: Boolean) {
-        button.isEnabled = enabled
-        button.alpha = if (enabled) 1f else 0.4f
-    }
-
-    private fun isReady() = if (useDirect) dataOut != null else endpoint != null
-
-    private fun updateButtons() {
-        val busy = sendingId != null || sendingNow || receivingNow
-        setEnabledLook(pickButton, !busy)
-        setEnabledLook(systemPickButton, !busy)
-        setEnabledLook(sendButton, !busy && items.isNotEmpty() && isReady())
+    private fun bob(v: View, delay: Long) {
+        val a = ObjectAnimator.ofFloat(v, "translationY", 0f, -dp(10).toFloat()).setDuration(1300)
+        a.startDelay = delay
+        loop(v, a)
     }
 
     private fun sizeText(bytes: Long): String = when {
         bytes < 0 -> "সাইজ অজানা"
+        bytes >= 1073741824L -> "%.2f GB".format(bytes / 1073741824.0)
         bytes >= 1048576 -> "%.1f MB".format(bytes / 1048576.0)
         else -> "${bytes / 1024} KB"
     }
 
-    private fun updateFileInfo() {
-        val list = items
-        fileInfo.text = when {
-            list.isEmpty() -> "কোনো ফাইল বাছাই করা হয়নি"
-            list.size == 1 -> "প্রস্তুত: ${list[0].name} (${sizeText(list[0].size)})"
-            else -> {
-                val total = if (list.any { it.size < 0 }) -1L else list.sumOf { it.size }
-                "প্রস্তুত: ${list.size} টি ফাইল (${sizeText(total)})"
+    private fun secText(s: Long): String =
+        if (s < 60) "$s সেকেন্ড" else "${s / 60} মি ${s % 60} সে"
+
+    private fun fmtFiles(n: Int) = "$n ফাইল"
+
+    private fun deviceName(): String = try {
+        Settings.Global.getString(contentResolver, "device_name") ?: Build.MODEL
+    } catch (e: Exception) {
+        Build.MODEL
+    }
+
+    private fun clearRefs() {
+        homeTitle = null; homeSub = null; radarSub = null; peersBox = null
+        tTitle = null; tFiles = null; tSize = null; tSpeed = null
+        tDone = null; tLeft = null; tName = null; tNote = null; tBar = null
+        selectReload = null; selectRefresh = null
+    }
+
+    private fun setScreen(name: String, view: View) {
+        screen = name
+        overlay.removeAllViews()
+        host.removeAllViews()
+        host.addView(view, FrameLayout.LayoutParams(-1, -1))
+    }
+
+    private fun show(message: String) {
+        lastMessage = message
+        if (Looper.myLooper() == Looper.getMainLooper()) applyStatus() else runOnUiThread { applyStatus() }
+    }
+
+    private fun applyStatus() {
+        refreshHome()
+        radarSub?.text = if (lastMessage.isNotEmpty()) lastMessage
+        else if (role == 2) "অন্য ফোনে Send চাপতে বলুন"
+        else "অন্য ফোনেও My Share খোলা আছে কিনা দেখুন"
+        tNote?.text = lastMessage
+    }
+
+    private fun isReady() = if (useDirect) dataOut != null else endpoint != null
+
+    private fun refreshHome() {
+        homeTitle?.text = if (isReady()) "সংযোগ আছে ✅" else "শেয়ার করতে প্রস্তুত"
+        homeSub?.text = if (lastMessage.isNotEmpty()) lastMessage
+        else (if (useDirect) "Wi-Fi Direct (দ্রুত)" else "Nearby") + " • সেভ হবে: Download/$folderName"
+    }
+
+    // ---------- Home ----------
+
+    private fun bigButton(glyph: String, label: String, light: Boolean, action: () -> Unit): LinearLayout =
+        LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER
+            background = if (light) gradient("#8BE79A", "#1FA64F", 28)
+            else solid("#0E5C30", 28, "#5FD08A", 2)
+            elevation = dp(6).toFloat()
+            addView(tv(glyph, 44f, "#FFFFFF", true).apply { gravity = Gravity.CENTER })
+            addView(tv(label, 24f, "#FFFFFF", true).apply { gravity = Gravity.CENTER })
+            setOnClickListener { action() }
+        }
+
+    private fun nav(active: Int): View {
+        val row = LinearLayout(this).apply {
+            gravity = Gravity.CENTER
+            background = GradientDrawable().apply {
+                setColor(Color.parseColor("#EAF7EC"))
+                val r = dp(26).toFloat()
+                setCornerRadii(floatArrayOf(r, r, r, r, 0f, 0f, 0f, 0f))
+            }
+            setPadding(dp(8), dp(10), dp(8), dp(10))
+        }
+        val tabs = listOf(Triple("🏠", "Home", 0), Triple("🕘", "History", 1), Triple("ℹ", "About", 2))
+        for ((glyph, label, i) in tabs) {
+            val on = i == active
+            val item = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                gravity = Gravity.CENTER
+                addView(tv(glyph, 22f, "#14532D").apply { gravity = Gravity.CENTER })
+                addView(tv(label, 13f, if (on) "#14532D" else "#6B8F77", on).apply { gravity = Gravity.CENTER })
+                setOnClickListener {
+                    when (i) {
+                        0 -> showHome()
+                        1 -> showHistory()
+                        else -> showAbout()
+                    }
+                }
+            }
+            row.addView(item, lp(0, -2, 1f))
+        }
+        return row
+    }
+
+    private fun shell(active: Int, content: View): View {
+        val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        val sv = ScrollView(this).apply {
+            isFillViewport = true
+            addView(content)
+        }
+        col.addView(sv, lp(-1, 0, 1f))
+        col.addView(nav(active), lp(-1, -2))
+        return col
+    }
+
+    private fun showHome() {
+        clearRefs()
+        val content = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(20), dp(14), dp(20), dp(12))
+        }
+        val head = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL }
+        head.addView(tv("📲", 26f, "#FFFFFF").apply {
+            gravity = Gravity.CENTER
+            background = solid("#33FFFFFF", 16)
+            layoutParams = LinearLayout.LayoutParams(dp(52), dp(52))
+        })
+        head.addView(tv(appTitle, 28f, "#FFFFFF", true).apply { setPadding(dp(12), 0, 0, 0) }, lp(0, -2, 1f))
+        head.addView(iconButton("📡") { scanDevices() })
+        head.addView(iconButton("⚙") { openSettings() })
+        content.addView(head)
+
+        content.addView(
+            tv("──  মুহূর্তে ফাইল শেয়ার  ──", 16f, "#D9F7E0").apply {
+                gravity = Gravity.CENTER
+                setPadding(0, dp(12), 0, dp(14))
+            }
+        )
+
+        val row = LinearLayout(this)
+        row.addView(bigButton("➤", "Send", true) { openSelect() }, lp(0, dp(150), 1f).apply { rightMargin = dp(8) })
+        row.addView(
+            bigButton("⬇", "Receive", false) { role = 2; withPermissions { receive() } },
+            lp(0, dp(150), 1f).apply { leftMargin = dp(8) }
+        )
+        content.addView(row)
+
+        val titleView = tv("", 18f, "#14532D", true)
+        val subView = tv("", 14f, "#37674A")
+        homeTitle = titleView
+        homeSub = subView
+        val tick = tv("✔", 18f, "#FFFFFF", true).apply {
+            gravity = Gravity.CENTER
+            background = solid("#22C55E", 20)
+            layoutParams = LinearLayout.LayoutParams(dp(40), dp(40))
+        }
+        val textCol = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(14), 0, 0, 0)
+            addView(titleView)
+            addView(subView)
+        }
+        val card = LinearLayout(this).apply {
+            gravity = Gravity.CENTER_VERTICAL
+            background = solid("#EAF7EC", 24)
+            setPadding(dp(16), dp(14), dp(16), dp(14))
+            addView(tick)
+            addView(textCol, lp(0, -2, 1f))
+            addView(tv("📶", 24f, "#14532D"))
+        }
+        content.addView(card, lp(-1, -2).apply { topMargin = dp(16) })
+
+        val art = FrameLayout(this)
+        art.addView(
+            tv("📱", 80f, "#FFFFFF"),
+            FrameLayout.LayoutParams(-2, -2, Gravity.CENTER_VERTICAL or Gravity.START).apply { leftMargin = dp(36) }
+        )
+        art.addView(
+            tv("📱", 80f, "#FFFFFF"),
+            FrameLayout.LayoutParams(-2, -2, Gravity.CENTER_VERTICAL or Gravity.END).apply { rightMargin = dp(36) }
+        )
+        val swap = tv("⇄", 44f, "#FFFFFF", true)
+        art.addView(swap, FrameLayout.LayoutParams(-2, -2, Gravity.CENTER))
+        pulse(swap)
+        val floats = listOf(
+            "🖼" to (Gravity.TOP or Gravity.START),
+            "▶️" to (Gravity.TOP or Gravity.CENTER_HORIZONTAL),
+            "📄" to (Gravity.TOP or Gravity.END),
+            "🎵" to (Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL)
+        )
+        floats.forEachIndexed { i, p ->
+            val v = tv(p.first, 26f, "#FFFFFF")
+            art.addView(v, FrameLayout.LayoutParams(-2, -2, p.second).apply {
+                setMargins(dp(60), dp(4), dp(60), dp(4))
+            })
+            bob(v, i * 300L)
+        }
+        content.addView(art, lp(-1, dp(170)).apply { topMargin = dp(10) })
+
+        content.addView(
+            tv("⚡  দ্রুত  •  সহজ  •  ইন্টারনেট ছাড়া", 15f, "#FFFFFF", true).apply {
+                gravity = Gravity.CENTER
+                background = solid("#0E5C30", 26, "#5FD08A", 1)
+                setPadding(dp(16), dp(12), dp(16), dp(12))
+            },
+            lp(-1, -2).apply { topMargin = dp(10); bottomMargin = dp(14) }
+        )
+
+        setScreen("home", shell(0, content))
+        applyStatus()
+    }
+
+    // ---------- History ও About ----------
+
+    private fun addHistory(name: String, size: Long, sent: Boolean) {
+        synchronized(prefs) {
+            try {
+                val old = JSONArray(prefs.getString("history", "[]"))
+                val out = JSONArray()
+                out.put(
+                    JSONObject().put("n", name).put("s", size)
+                        .put("t", System.currentTimeMillis()).put("d", if (sent) 1 else 0)
+                )
+                for (i in 0 until minOf(old.length(), 99)) out.put(old.get(i))
+                prefs.edit().putString("history", out.toString()).apply()
+            } catch (e: Exception) {
             }
         }
     }
 
-    private fun updateModeLabel() {
-        val mode = if (useDirect) "মোড: Wi-Fi Direct (দ্রুত)" else "মোড: Nearby (সহজ)"
-        modeInfo.text = "$mode\nসেভ হবে: Download/$folderName"
+    private fun showHistory() {
+        clearRefs()
+        val content = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(20), dp(14), dp(20), dp(12))
+        }
+        val head = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL }
+        head.addView(tv("History", 26f, "#FFFFFF", true), lp(0, -2, 1f))
+        head.addView(iconButton("🗑") {
+            prefs.edit().remove("history").apply()
+            showHistory()
+        })
+        content.addView(head)
+        val arr = try {
+            JSONArray(prefs.getString("history", "[]"))
+        } catch (e: Exception) {
+            JSONArray()
+        }
+        if (arr.length() == 0) {
+            content.addView(
+                tv("এখনো কিছু পাঠানো বা নেওয়া হয়নি", 16f, "#D9F7E0").apply {
+                    gravity = Gravity.CENTER
+                    setPadding(0, dp(60), 0, 0)
+                },
+                lp(-1, -2)
+            )
+        }
+        val fmt = SimpleDateFormat("dd/MM/yyyy HH:mm", Locale.getDefault())
+        for (i in 0 until arr.length()) {
+            val o = arr.optJSONObject(i) ?: continue
+            val sent = o.optInt("d") == 1
+            val icon = tv(if (sent) "⬆" else "⬇", 18f, "#FFFFFF", true).apply {
+                gravity = Gravity.CENTER
+                background = solid(if (sent) "#1B8F4C" else "#2E7D9B", 20)
+                layoutParams = LinearLayout.LayoutParams(dp(40), dp(40))
+            }
+            val col = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                setPadding(dp(12), 0, 0, 0)
+                addView(tv(o.optString("n"), 15f, "#14532D", true).apply {
+                    maxLines = 1
+                    ellipsize = TextUtils.TruncateAt.END
+                })
+                addView(
+                    tv(
+                        sizeText(o.optLong("s")) + " • " + fmt.format(Date(o.optLong("t"))) +
+                            (if (sent) " • পাঠানো" else " • পাওয়া"),
+                        12f, "#37674A"
+                    )
+                )
+            }
+            val rowView = LinearLayout(this).apply {
+                gravity = Gravity.CENTER_VERTICAL
+                background = solid("#EAF7EC", 18)
+                setPadding(dp(14), dp(12), dp(14), dp(12))
+                addView(icon)
+                addView(col, lp(0, -2, 1f))
+            }
+            content.addView(rowView, lp(-1, -2).apply { topMargin = dp(10) })
+        }
+        setScreen("history", shell(1, content))
     }
 
-    private fun show(message: String) { status.text = message }
+    private fun showAbout() {
+        clearRefs()
+        val version = try {
+            packageManager.getPackageInfo(packageName, 0).versionName ?: ""
+        } catch (e: Exception) {
+            ""
+        }
+        val content = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(20), dp(14), dp(20), dp(12))
+        }
+        content.addView(tv("About", 26f, "#FFFFFF", true))
+        val lines = listOf(
+            "ইন্টারনেট বা রাউটার ছাড়াই এক ফোন থেকে আরেক ফোনে ফাইল পাঠান।",
+            "• Wi-Fi Direct মোড: দ্রুত। মাঝপথে থামলে বাকি অংশ থেকে চালু হয়।",
+            "• Nearby মোড: সহজ, তবে Google Play Services লাগে।",
+            "• পাওয়া সব ফাইল সেভ হয়: Download/$folderName",
+            "• দুই ফোনেই একই মোড ও একই ভার্সন রাখুন।"
+        )
+        val card = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = solid("#EAF7EC", 24)
+            setPadding(dp(18), dp(18), dp(18), dp(18))
+            addView(tv(appTitle, 22f, "#14532D", true))
+            addView(tv("সংস্করণ $version", 14f, "#37674A").apply { setPadding(0, 0, 0, dp(8)) })
+            for (l in lines) addView(tv(l, 15f, "#1B4332").apply { setPadding(0, dp(6), 0, 0) })
+        }
+        content.addView(card, lp(-1, -2).apply { topMargin = dp(14) })
+        setScreen("about", shell(2, content))
+    }
+
+    // ---------- Radar ----------
+
+    private fun showRadar() {
+        clearRefs()
+        val col = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER_HORIZONTAL
+            setPadding(dp(20), dp(10), dp(20), dp(20))
+        }
+        val top = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL }
+        top.addView(iconButton("←") { cancelAll() })
+        top.addView(tv(appTitle, 20f, "#FFFFFF", true).apply { setPadding(dp(12), 0, 0, 0) }, lp(0, -2, 1f))
+        col.addView(top, lp(-1, -2))
+
+        val radar = FrameLayout(this)
+        radar.addView(RadarView(this), FrameLayout.LayoutParams(-1, -1))
+        radar.addView(
+            tv("📱", 34f, "#FFFFFF").apply {
+                gravity = Gravity.CENTER
+                background = solid("#0E5C30", 36, "#69F0AE", 2)
+            },
+            FrameLayout.LayoutParams(dp(72), dp(72), Gravity.CENTER)
+        )
+        col.addView(radar, lp(dp(280), dp(280)).apply { topMargin = dp(16) })
+        col.addView(
+            tv(
+                if (role == 2) "প্রেরকের জন্য অপেক্ষা করছি…" else "আশেপাশের ফোন খোঁজা হচ্ছে…",
+                22f, "#FFFFFF", true
+            ).apply {
+                gravity = Gravity.CENTER
+                setPadding(0, dp(14), 0, dp(6))
+            },
+            lp(-1, -2)
+        )
+        val sub = tv("", 15f, "#D9F7E0").apply { gravity = Gravity.CENTER }
+        radarSub = sub
+        col.addView(sub, lp(-1, -2))
+        if (role == 2) {
+            col.addView(
+                tv("আপনার ফোনের নাম: ${deviceName()}", 14f, "#B9F6CA").apply {
+                    gravity = Gravity.CENTER
+                    setPadding(0, dp(6), 0, 0)
+                },
+                lp(-1, -2)
+            )
+        }
+        val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        peersBox = box
+        col.addView(ScrollView(this).apply { addView(box) }, lp(-1, 0, 1f))
+        col.addView(
+            pill("✖  Cancel", "#1B7A43", "#0E5C30") { cancelAll() },
+            lp(-1, -2).apply { topMargin = dp(10) }
+        )
+        setScreen("radar", col)
+        applyStatus()
+    }
+
+    private fun cancelAll() {
+        fullReset()
+        role = 0
+        lastMessage = ""
+        showHome()
+    }
+
+    private fun confirmCancel() {
+        AlertDialog.Builder(this)
+            .setTitle("সংযোগ বন্ধ করবেন?")
+            .setMessage("চলমান ট্রান্সফার থেমে যাবে। Wi-Fi Direct মোডে আবার পাঠালে বাকি অংশ থেকে চলবে।")
+            .setPositiveButton("বন্ধ করুন") { _, _ ->
+                cancelAll()
+                show("সংযোগ বন্ধ করা হয়েছে")
+            }
+            .setNegativeButton("না", null)
+            .show()
+    }
+
+    // ---------- ট্রান্সফার স্ক্রিন ----------
+
+    private fun beginTransfer(sending: Boolean) {
+        clearRefs()
+        val col = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(18), dp(10), dp(18), dp(16))
+        }
+        val titleView = tv(if (sending) "পাঠানো হচ্ছে…" else "অপেক্ষা করছি…", 20f, "#FFFFFF", true)
+            .apply { setPadding(dp(12), 0, 0, 0) }
+        tTitle = titleView
+        val top = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL }
+        top.addView(iconButton("←") { showHome() })
+        top.addView(titleView, lp(0, -2, 1f))
+        top.addView(iconButton("✖") { confirmCancel() })
+        col.addView(top, lp(-1, -2))
+
+        val files = tv("—", 22f, "#14532D", true)
+        val size = tv("", 15f, "#37674A")
+        val speed = tv("0.0 MB/s", 22f, "#14532D", true)
+        val doneView = tv("", 14f, "#37674A")
+        val leftView = tv("", 14f, "#37674A")
+        val nameView = tv("", 13f, "#37674A").apply {
+            maxLines = 1
+            ellipsize = TextUtils.TruncateAt.END
+            setPadding(0, dp(8), 0, 0)
+        }
+        val bar = Bar(this)
+        tFiles = files; tSize = size; tSpeed = speed
+        tDone = doneView; tLeft = leftView; tName = nameView; tBar = bar
+
+        val left = LinearLayout(this).apply {
+            gravity = Gravity.CENTER_VERTICAL
+            addView(tv("📚", 38f, "#14532D"))
+            addView(LinearLayout(this@MainActivity).apply {
+                orientation = LinearLayout.VERTICAL
+                setPadding(dp(10), 0, 0, 0)
+                addView(files)
+                addView(size)
+            })
+        }
+        val right = LinearLayout(this).apply {
+            gravity = Gravity.CENTER
+            addView(tv("⏱", 30f, "#14532D"))
+            addView(LinearLayout(this@MainActivity).apply {
+                orientation = LinearLayout.VERTICAL
+                setPadding(dp(10), 0, 0, 0)
+                addView(speed)
+            })
+        }
+        val stats = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL }
+        stats.addView(left, lp(0, -2, 1f))
+        stats.addView(View(this).apply { setBackgroundColor(Color.parseColor("#C8E6C9")) }, lp(dp(1), dp(46)))
+        stats.addView(right, lp(0, -2, 1f))
+
+        val counts = LinearLayout(this).apply {
+            setPadding(0, dp(8), 0, 0)
+            addView(doneView, lp(0, -2, 1f))
+            addView(leftView)
+        }
+        val card = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = solid("#F1FAF2", 26)
+            setPadding(dp(18), dp(18), dp(18), dp(16))
+            addView(stats)
+            addView(bar, LinearLayout.LayoutParams(-1, dp(12)).apply { topMargin = dp(18) })
+            addView(counts)
+            addView(nameView)
+        }
+        col.addView(card, lp(-1, -2).apply { topMargin = dp(14) })
+
+        val art = FrameLayout(this)
+        art.addView(
+            tv("📱", 56f, "#FFFFFF"),
+            FrameLayout.LayoutParams(-2, -2, Gravity.CENTER_VERTICAL or Gravity.START).apply { leftMargin = dp(30) }
+        )
+        art.addView(
+            tv("📱", 56f, "#FFFFFF"),
+            FrameLayout.LayoutParams(-2, -2, Gravity.CENTER_VERTICAL or Gravity.END).apply { rightMargin = dp(30) }
+        )
+        val dots = tv("•  •  •   ⇄   •  •  •", 20f, "#B9F6CA", true)
+        art.addView(dots, FrameLayout.LayoutParams(-2, -2, Gravity.CENTER))
+        loop(dots, ObjectAnimator.ofFloat(dots, "alpha", 0.35f, 1f).setDuration(700))
+        col.addView(art, lp(-1, dp(100)).apply { topMargin = dp(12) })
+
+        val note = tv("", 15f, "#D9F7E0").apply { gravity = Gravity.CENTER }
+        tNote = note
+        col.addView(note, lp(-1, -2).apply { topMargin = dp(6) })
+        col.addView(View(this), lp(-1, 0, 1f))
+
+        val buttons = LinearLayout(this)
+        buttons.addView(
+            pill("🏠  Home", "#1B7A43", "#0E5C30") { showHome() },
+            lp(0, -2, 1f).apply { rightMargin = dp(6) }
+        )
+        buttons.addView(
+            pill("✖  বন্ধ করুন", "#2E7D5B", "#0E5C30") { confirmCancel() },
+            lp(0, -2, 1f).apply { leftMargin = dp(6) }
+        )
+        col.addView(buttons, lp(-1, -2))
+        setScreen("transfer", col)
+        applyStatus()
+    }
+
+    private fun updateTransfer(sending: Boolean, files: String, total: Long, done: Long, speed: Double, name: String) {
+        runOnUiThread {
+            tFiles?.text = files
+            tSize?.text = sizeText(total)
+            tSpeed?.text = "%.1f MB/s".format(speed)
+            tBar?.value = if (total > 0) done.toFloat() / total else 0f
+            tDone?.text = "${sizeText(done)} / ${sizeText(total)}"
+            val left = if (speed > 0.05 && total > done) ((total - done) / 1048576.0 / speed).toLong() else 0L
+            tLeft?.text = if (left > 0) "~" + secText(left) else ""
+            tName?.text = name
+            tTitle?.text = if (total > 0 && done >= total) "✅ সম্পন্ন"
+            else if (sending) "পাঠানো হচ্ছে…" else "গ্রহণ করা হচ্ছে…"
+        }
+    }
+
+    // ---------- সেটিংস ----------
 
     private fun openSettings() {
         val list = arrayOf("Nearby — সহজ ও স্থিতিশীল", "Wi-Fi Direct — সর্বোচ্চ গতি")
@@ -291,8 +945,8 @@ class MainActivity : Activity() {
                     useDirect = direct
                     prefs.edit().putBoolean("direct", direct).apply()
                     fullReset()
-                    updateModeLabel()
-                    show("মোড বদলানো হয়েছে। এবার সংযোগ করুন।")
+                    role = 0
+                    show("মোড বদলানো হয়েছে। এবার Send বা Receive চাপুন।")
                 }
                 dialog.dismiss()
             }
@@ -335,9 +989,9 @@ class MainActivity : Activity() {
     ) {
         if (requestCode == 3) {
             if (grantResults.any { it == PackageManager.PERMISSION_GRANTED }) {
-                showBrowser()
+                buildSelect()
             } else {
-                show("ফাইল দেখার অনুমতি Allow করুন")
+                Toast.makeText(this, "ফাইল দেখার অনুমতি Allow করুন", Toast.LENGTH_LONG).show()
             }
             return
         }
@@ -378,7 +1032,7 @@ class MainActivity : Activity() {
         }
     }
 
-    // ---------- রিসেট ----------
+    // ---------- রিসেট ও শুরু ----------
 
     @SuppressLint("MissingPermission")
     private fun fullReset() {
@@ -390,7 +1044,7 @@ class MainActivity : Activity() {
         nearbyQueue.clear()
         nearbyDone = 0
         searching = false
-        peersBox.removeAllViews()
+        peersBox?.removeAllViews()
         val m = p2p
         val c = channel
         if (m != null && c != null) {
@@ -398,17 +1052,17 @@ class MainActivity : Activity() {
             try { m.cancelConnect(c, null) } catch (e: Exception) {}
         }
         linkLost(false)
-        progress.progress = 0
-        qualityInfo.text = "সংযোগের মান: -"
-        updateButtons()
     }
 
     private fun receive() {
         if (!locationReady()) return
+        role = 2
         fullReset()
+        lastMessage = ""
+        showRadar()
         if (useDirect) {
             show("প্রস্তুত হচ্ছে...")
-            status.postDelayed({ directWait() }, 800)
+            host.postDelayed({ if (role == 2) directWait() }, 800)
         } else nearbyReceive()
     }
 
@@ -417,17 +1071,74 @@ class MainActivity : Activity() {
         fullReset()
         if (useDirect) {
             show("প্রস্তুত হচ্ছে...")
-            status.postDelayed({ directSearch() }, 800)
+            host.postDelayed({ if (role == 1 || role == 3) directSearch() }, 800)
         } else nearbyDiscover()
     }
 
-    // ---------- অ্যাপের ভেতরের ফাইল ব্রাউজার ----------
+    private fun scanDevices() {
+        role = 3
+        lastMessage = ""
+        withPermissions {
+            showRadar()
+            discover()
+        }
+    }
 
-    private fun openBrowser() {
+    private fun startSending() {
+        if (picked.isEmpty()) {
+            Toast.makeText(this, "আগে কিছু বাছাই করুন", Toast.LENGTH_SHORT).show()
+            return
+        }
+        items = picked.values.toList()
+        role = 1
+        if (isReady()) sendFile() else withPermissions {
+            lastMessage = ""
+            showRadar()
+            discover()
+        }
+    }
+
+    private fun onConnected() {
+        searching = false
+        peersBox?.removeAllViews()
+        when {
+            role == 1 && items.isNotEmpty() -> sendFile()
+            role == 2 -> {
+                beginTransfer(false)
+                show("সংযোগ হয়েছে ✅ প্রেরকের ফাইলের অপেক্ষা করছি...")
+            }
+            else -> {
+                lastMessage = ""
+                showHome()
+                show("সংযোগ হয়েছে ✅ এবার Send চাপুন")
+            }
+        }
+    }
+
+    private fun sendFile() {
+        val list = items
+        if (list.isEmpty()) return show("আগে ফাইল বাছাই করুন")
+        if (useDirect) {
+            sendDirect(list)
+            return
+        }
+        if (endpoint == null) return show("আগে সংযোগ করুন")
+        beginTransfer(true)
+        nearbyQueue = list.toMutableList()
+        nearbyTotal = list.size
+        nearbyTotalBytes = list.sumOf { maxOf(it.size, 0L) }
+        nearbyDoneBytes = 0L
+        nearbyDone = 0
+        sendNextNearby()
+    }
+
+    // ---------- ফাইল বাছাই (অ্যাপের ভেতরে) ----------
+
+    private fun openSelect() {
         val need = mediaPermissions().filter {
             checkSelfPermission(it) != PackageManager.PERMISSION_GRANTED
         }
-        if (need.isEmpty()) showBrowser() else requestPermissions(need.toTypedArray(), 3)
+        if (need.isEmpty()) buildSelect() else requestPermissions(need.toTypedArray(), 3)
     }
 
     private fun dateText(ms: Long): String =
@@ -438,15 +1149,16 @@ class MainActivity : Activity() {
         return if (date.isEmpty()) sizeText(size) else "${sizeText(size)} • $date"
     }
 
-    private fun loadCategory(which: Int): List<Entry> = when (which) {
-        0 -> queryMedia(MediaStore.Images.Media.EXTERNAL_CONTENT_URI)
-        1 -> queryMedia(MediaStore.Video.Media.EXTERNAL_CONTENT_URI)
-        2 -> queryMedia(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI)
-        3 -> queryDocs()
-        else -> queryApps()
+    private fun loadCategory(kind: Int): List<Entry> = when (kind) {
+        0 -> queryMedia(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, 0)
+        1 -> queryMedia(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, 1)
+        2 -> queryMedia(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, 2)
+        3 -> queryFiles(true)
+        4 -> queryApps()
+        else -> queryFiles(false)
     }
 
-    private fun queryMedia(collection: Uri): List<Entry> {
+    private fun queryMedia(collection: Uri, kind: Int): List<Entry> {
         val out = ArrayList<Entry>()
         val projection = arrayOf(
             MediaStore.MediaColumns._ID,
@@ -467,25 +1179,29 @@ class MainActivity : Activity() {
                 val size = c.getLong(sizeIdx)
                 val modified = c.getLong(dateIdx) * 1000
                 if (name != null && size > 0) {
-                    val uri = ContentUris.withAppendedId(collection, c.getLong(idIdx))
-                    out += Entry(Item(uri, safeName(name), size, modified), subtitleOf(size, modified))
+                    val id = c.getLong(idIdx)
+                    val uri = ContentUris.withAppendedId(collection, id)
+                    out += Entry(Item(uri, safeName(name), size, modified), subtitleOf(size, modified), kind, id)
                 }
             }
         }
         return out
     }
 
+    private val docExts = listOf(
+        "pdf", "doc", "docx", "xls", "xlsx", "ppt", "pptx", "txt", "csv",
+        "rtf", "odt", "ods", "odp", "epub", "zip", "rar", "7z"
+    )
+
     @Suppress("DEPRECATION")
-    private fun queryDocs(): List<Entry> {
+    private fun queryFiles(docs: Boolean): List<Entry> {
         val out = ArrayList<Entry>()
-        val exts = listOf(
-            "pdf", "doc", "docx", "xls", "xlsx", "ppt", "pptx", "txt", "csv",
-            "rtf", "odt", "ods", "odp", "epub", "zip", "rar", "7z"
-        )
         val nameColumn = MediaStore.MediaColumns.DISPLAY_NAME
-        val where = "(" + exts.joinToString(" OR ") { "LOWER($nameColumn) LIKE ?" } +
-            ") AND " + MediaStore.MediaColumns.SIZE + " > 0"
-        val args = exts.map { "%." + it }.toTypedArray()
+        val likes = docExts.joinToString(" OR ") { "LOWER($nameColumn) LIKE ?" }
+        val args = docExts.map { "%.$it" }.toTypedArray()
+        val sizeOk = MediaStore.MediaColumns.SIZE + " > 0"
+        val where = if (docs) "($likes) AND $sizeOk"
+        else MediaStore.Files.FileColumns.MEDIA_TYPE + " = 0 AND NOT ($likes) AND $sizeOk"
         val collection = MediaStore.Files.getContentUri("external")
         val projection = arrayOf(
             MediaStore.MediaColumns._ID,
@@ -494,6 +1210,7 @@ class MainActivity : Activity() {
             MediaStore.MediaColumns.DATE_MODIFIED,
             MediaStore.MediaColumns.DATA
         )
+        val kind = if (docs) 3 else 5
         contentResolver.query(
             collection, projection, where, args,
             MediaStore.MediaColumns.DATE_MODIFIED + " DESC"
@@ -504,6 +1221,7 @@ class MainActivity : Activity() {
             val dateIdx = c.getColumnIndexOrThrow(MediaStore.MediaColumns.DATE_MODIFIED)
             val dataIdx = c.getColumnIndexOrThrow(MediaStore.MediaColumns.DATA)
             while (c.moveToNext()) {
+                if (!docs && out.size >= 500) break
                 val name = c.getString(nameIdx)
                 val path = c.getString(dataIdx)
                 var size = c.getLong(sizeIdx)
@@ -521,7 +1239,7 @@ class MainActivity : Activity() {
                     }
                 }
                 if (ok && name != null) {
-                    out += Entry(Item(uri, safeName(name), size, modified), subtitleOf(size, modified))
+                    out += Entry(Item(uri, safeName(name), size, modified), subtitleOf(size, modified), kind)
                 }
             }
         }
@@ -544,229 +1262,421 @@ class MainActivity : Activity() {
             val modified = file.lastModified()
             var subtitle = subtitleOf(size, modified)
             if (split) subtitle += " • ⚠ স্প্লিট অ্যাপ"
-            out += Entry(Item(Uri.fromFile(file), safeName(appName) + ".apk", size, modified), subtitle)
+            out += Entry(
+                Item(Uri.fromFile(file), safeName(appName) + ".apk", size, modified),
+                subtitle, 4, -1L, info.packageName
+            )
         }
         return out.sortedBy { it.item.name.lowercase() }
     }
 
-    private fun showBrowser() {
-        val dialog = Dialog(this, android.R.style.Theme_DeviceDefault_Light_NoActionBar)
-        val picked = LinkedHashMap<String, Item>()
-        var entries: List<Entry> = emptyList()
-        var tab = 0
-        var generation = 0
+    @Suppress("DEPRECATION")
+    private fun loadThumb(e: Entry): Bitmap? {
+        val key = e.item.uri.toString()
+        thumbs.get(key)?.let { return it }
+        var bmp: Bitmap? = null
+        try {
+            if (Build.VERSION.SDK_INT >= 29) {
+                bmp = contentResolver.loadThumbnail(e.item.uri, Size(240, 240), null)
+            } else if (e.kind == 0) {
+                bmp = MediaStore.Images.Thumbnails.getThumbnail(
+                    contentResolver, e.mediaId, MediaStore.Images.Thumbnails.MINI_KIND, null
+                )
+            } else if (e.kind == 1) {
+                bmp = MediaStore.Video.Thumbnails.getThumbnail(
+                    contentResolver, e.mediaId, MediaStore.Video.Thumbnails.MINI_KIND, null
+                )
+            }
+        } catch (x: Exception) {
+        }
+        if (bmp != null) thumbs.put(key, bmp)
+        return bmp
+    }
 
-        val root = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setBackgroundColor(Color.WHITE)
-            fitsSystemWindows = true
+    private fun docColor(ext: String): String = when (ext) {
+        "PDF" -> "#FFCDD2"
+        "DOC", "DOCX", "TXT", "RTF", "ODT" -> "#BBDEFB"
+        "XLS", "XLSX", "CSV", "ODS" -> "#C8E6C9"
+        "PPT", "PPTX", "ODP" -> "#FFE0B2"
+        "ZIP", "RAR", "7Z" -> "#FFF9C4"
+        else -> "#E0E0E0"
+    }
+
+    private fun glyphFor(e: Entry): String = when (e.kind) {
+        0 -> "🖼"
+        1 -> "🎬"
+        2 -> "🎵"
+        3 -> "📄"
+        4 -> "🤖"
+        else -> "📁"
+    }
+
+    private fun makeCell(): Cell {
+        val root = Square(this)
+        val tile = FrameLayout(this)
+        tile.clipToOutline = true
+        tile.outlineProvider = ViewOutlineProvider.BACKGROUND
+        val img = ImageView(this)
+        val glyph = tv("", 30f, "#263238", true).apply { gravity = Gravity.CENTER }
+        val label = tv("", 10f, "#FFFFFF").apply {
+            maxLines = 2
+            ellipsize = TextUtils.TruncateAt.END
+            gravity = Gravity.CENTER
+            setPadding(dp(4), dp(2), dp(4), dp(2))
+            background = ColorDrawable(Color.parseColor("#99000000"))
         }
-        val header = TextView(this).apply {
-            text = "ফাইল বাছাই করুন"
-            textSize = 20f
-            setTextColor(Color.parseColor("#1565C0"))
-            setPadding(dp(16), dp(14), dp(16), dp(8))
+        val badge = tv("✓", 13f, "#FFFFFF", true).apply {
+            gravity = Gravity.CENTER
+            background = solid("#22C55E", 11)
         }
-        val tabRow = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            setPadding(dp(12), dp(4), dp(12), dp(8))
+        tile.addView(img, FrameLayout.LayoutParams(-1, -1))
+        tile.addView(glyph, FrameLayout.LayoutParams(-1, -1))
+        tile.addView(label, FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM))
+        tile.addView(
+            badge,
+            FrameLayout.LayoutParams(dp(22), dp(22), Gravity.TOP or Gravity.END).apply {
+                topMargin = dp(5)
+                rightMargin = dp(5)
+            }
+        )
+        root.addView(tile, FrameLayout.LayoutParams(-1, -1))
+        val cell = Cell(root, tile, img, glyph, label, badge)
+        root.tag = cell
+        return cell
+    }
+
+    private fun bindCell(cell: Cell, e: Entry, selected: Boolean) {
+        val key = e.item.uri.toString()
+        val ext = e.item.name.substringAfterLast('.', "").uppercase()
+        val base = when (e.kind) {
+            0, 1 -> "#CFD8DC"
+            2 -> "#F8BBD0"
+            3 -> docColor(ext)
+            4 -> "#E8F5E9"
+            else -> "#ECEFF1"
         }
-        val tabScroll = HorizontalScrollView(this).apply {
-            isHorizontalScrollBarEnabled = false
-            addView(tabRow)
-        }
-        val captions = listOf("🖼 ছবি", "🎬 ভিডিও", "🎵 অডিও", "📄 ডকুমেন্ট", "📱 অ্যাপ")
-        val tabButtons = captions.map { caption ->
-            Button(this).apply {
-                text = caption
-                isAllCaps = false
-                textSize = 15f
-                minHeight = 0
-                minimumHeight = 0
-                setPadding(dp(14), dp(6), dp(14), dp(6))
+        cell.tile.background = solid(base, 14, if (selected) "#22C55E" else null, if (selected) 3 else 0)
+        cell.badge.visibility = if (selected) View.VISIBLE else View.GONE
+        cell.img.tag = key
+        cell.img.setImageDrawable(null)
+        cell.img.setPadding(0, 0, 0, 0)
+        cell.img.scaleType = ImageView.ScaleType.CENTER_CROP
+        cell.img.visibility = View.GONE
+        cell.glyph.visibility = View.GONE
+        cell.glyph.setTextColor(Color.parseColor("#263238"))
+        cell.glyph.textSize = 30f
+        cell.label.visibility = View.VISIBLE
+        cell.label.text = e.item.name
+        when (e.kind) {
+            0, 1 -> {
+                cell.img.visibility = View.VISIBLE
+                cell.label.visibility = View.GONE
+                if (e.kind == 1) {
+                    cell.glyph.visibility = View.VISIBLE
+                    cell.glyph.text = "▶"
+                    cell.glyph.setTextColor(Color.WHITE)
+                }
+                val cached = thumbs.get(key)
+                if (cached != null) {
+                    cell.img.setImageBitmap(cached)
+                } else {
+                    pool.execute {
+                        val b = loadThumb(e)
+                        if (b != null) {
+                            runOnUiThread { if (cell.img.tag == key) cell.img.setImageBitmap(b) }
+                        }
+                    }
+                }
+            }
+            2 -> {
+                cell.glyph.visibility = View.VISIBLE
+                cell.glyph.text = "🎵"
+            }
+            3 -> {
+                cell.glyph.visibility = View.VISIBLE
+                cell.glyph.text = ext.take(4).ifEmpty { "FILE" }
+                cell.glyph.textSize = 18f
+            }
+            4 -> {
+                cell.img.visibility = View.VISIBLE
+                cell.img.scaleType = ImageView.ScaleType.FIT_CENTER
+                cell.img.setPadding(dp(18), dp(10), dp(18), dp(26))
+                try {
+                    cell.img.setImageDrawable(packageManager.getApplicationIcon(e.pkg ?: ""))
+                } catch (x: Exception) {
+                }
+            }
+            else -> {
+                cell.glyph.visibility = View.VISIBLE
+                cell.glyph.text = "📁"
             }
         }
-        for (b in tabButtons) {
-            val lp = LinearLayout.LayoutParams(-2, dp(44))
-            lp.rightMargin = dp(8)
-            tabRow.addView(b, lp)
+    }
+
+    private fun flyToSend(from: View, bmp: Bitmap?, glyph: String, target: View) {
+        val a = IntArray(2)
+        val o = IntArray(2)
+        val t = IntArray(2)
+        from.getLocationInWindow(a)
+        overlay.getLocationInWindow(o)
+        target.getLocationInWindow(t)
+        val size = from.width
+        if (size <= 0) return
+        val chip: View = if (bmp != null) {
+            ImageView(this).apply {
+                setImageBitmap(bmp)
+                scaleType = ImageView.ScaleType.CENTER_CROP
+                background = solid("#C8E6C9", 14)
+                clipToOutline = true
+                outlineProvider = ViewOutlineProvider.BACKGROUND
+            }
+        } else {
+            tv(glyph, 26f, "#14532D").apply {
+                gravity = Gravity.CENTER
+                background = solid("#C8E6C9", 14)
+            }
+        }
+        val params = FrameLayout.LayoutParams(size, size)
+        params.leftMargin = a[0] - o[0]
+        params.topMargin = a[1] - o[1]
+        overlay.addView(chip, params)
+        val dx = (t[0] + target.width / 2f) - (a[0] + size / 2f)
+        val dy = (t[1] + target.height / 2f) - (a[1] + size / 2f)
+        chip.animate()
+            .translationX(dx).translationY(dy)
+            .scaleX(0.18f).scaleY(0.18f).alpha(0.7f)
+            .setDuration(450)
+            .setInterpolator(AccelerateDecelerateInterpolator())
+            .withEndAction {
+                overlay.removeView(chip)
+                target.animate().scaleX(1.07f).scaleY(1.07f).setDuration(100).withEndAction {
+                    target.animate().scaleX(1f).scaleY(1f).setDuration(100).start()
+                }.start()
+            }
+            .start()
+    }
+
+    private fun buildSelect() {
+        clearRefs()
+        picked.clear()
+        for (x in items) picked[x.uri.toString()] = x
+        var tab = 0
+        var generation = 0
+        var entries: List<Entry> = emptyList()
+        val kinds = intArrayOf(0, 1, 3, 2, 4, 5)
+        val catNames = arrayOf("ছবি", "ভিডিও", "অডিও", "ডকুমেন্ট", "অ্যাপ", "অন্যান্য")
+        val catGlyphs = arrayOf("🖼", "▶", "🎵", "📄", "🤖", "•••")
+        val catColors = arrayOf("#2196F3", "#FF7043", "#EC407A", "#1E88E5", "#43A047", "#78909C")
+
+        val summary = tv("", 13f, "#D9F7E0")
+        val countBadge = tv("0", 14f, "#14532D", true).apply {
+            gravity = Gravity.CENTER
+            background = solid("#FFFFFF", 14)
+            layoutParams = LinearLayout.LayoutParams(dp(28), dp(28)).apply { leftMargin = dp(10) }
+        }
+        val sendBtn = LinearLayout(this).apply {
+            gravity = Gravity.CENTER
+            background = gradient("#7BE08A", "#1FA64F", 30)
+            setPadding(dp(20), dp(16), dp(20), dp(16))
+            elevation = dp(6).toFloat()
+            addView(tv("➤  Send", 20f, "#FFFFFF", true))
+            addView(countBadge)
+            setOnClickListener { startSending() }
         }
 
-        val list = ListView(this).apply { divider = null }
-        val message = TextView(this).apply {
-            textSize = 16f
-            gravity = Gravity.CENTER
-            setTextColor(Color.parseColor("#546E7A"))
-            setPadding(dp(24), dp(24), dp(24), dp(12))
+        val grid = GridView(this).apply {
+            numColumns = 3
+            horizontalSpacing = dp(6)
+            verticalSpacing = dp(6)
+            stretchMode = GridView.STRETCH_COLUMN_WIDTH
+            selector = ColorDrawable(Color.TRANSPARENT)
+            setPadding(dp(2), dp(2), dp(2), dp(2))
+            clipToPadding = false
+            isVerticalScrollBarEnabled = false
         }
-        val permButton = button("🔓  সব ফাইলের অনুমতি দিন", "#2E7D32") { openAllFilesSettings() }
-        val emptyBox = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            gravity = Gravity.CENTER
-            addView(message, LinearLayout.LayoutParams(-1, -2))
-            val lp = LinearLayout.LayoutParams(-1, -2)
-            lp.leftMargin = dp(24)
-            lp.rightMargin = dp(24)
-            addView(permButton, lp)
-        }
-        val frame = FrameLayout(this).apply {
-            addView(list, FrameLayout.LayoutParams(-1, -1))
-            addView(emptyBox, FrameLayout.LayoutParams(-1, -1))
-        }
-        val summary = TextView(this).apply {
-            textSize = 16f
-            gravity = Gravity.CENTER
-            setTextColor(Color.parseColor("#263238"))
-            setBackgroundColor(Color.parseColor("#FFF3E0"))
-            setPadding(dp(12), dp(12), dp(12), dp(12))
-        }
-
         val adapter = object : BaseAdapter() {
             override fun getCount() = entries.size
             override fun getItem(position: Int): Any = entries[position]
             override fun getItemId(position: Int) = position.toLong()
             override fun getView(position: Int, convertView: View?, parent: ViewGroup?): View {
-                val row = (convertView as? TextView) ?: TextView(this@MainActivity).apply {
-                    textSize = 16f
-                    setTextColor(Color.parseColor("#263238"))
-                    setPadding(dp(16), dp(12), dp(16), dp(12))
-                }
+                val cell = (convertView?.tag as? Cell) ?: makeCell()
                 val e = entries[position]
-                val on = picked.containsKey(e.item.uri.toString())
-                row.text = (if (on) "✅  " else "⬜  ") + e.item.name + "\n      " + e.subtitle
-                row.setBackgroundColor(if (on) Color.parseColor("#E3F2FD") else Color.WHITE)
-                return row
+                bindCell(cell, e, picked.containsKey(e.item.uri.toString()))
+                return cell.root
             }
         }
-        list.adapter = adapter
+        grid.adapter = adapter
 
-        fun updateSummary() {
+        val message = tv("", 16f, "#37674A").apply {
+            gravity = Gravity.CENTER
+            setPadding(dp(24), dp(24), dp(24), dp(12))
+        }
+        val permButton = pill("🔓  সব ফাইলের অনুমতি দিন", "#2EAF5E", "#1B8F4C") { openAllFilesSettings() }
+        val emptyBox = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER
+            addView(message, LinearLayout.LayoutParams(-1, -2))
+            addView(permButton, LinearLayout.LayoutParams(-1, -2).apply {
+                leftMargin = dp(24)
+                rightMargin = dp(24)
+            })
+        }
+        val frame = FrameLayout(this).apply {
+            addView(grid, FrameLayout.LayoutParams(-1, -1))
+            addView(emptyBox, FrameLayout.LayoutParams(-1, -1))
+        }
+
+        fun updateCount() {
+            countBadge.text = picked.size.toString()
+            sendBtn.alpha = if (picked.isEmpty()) 0.55f else 1f
             val total = picked.values.sumOf { maxOf(it.size, 0L) }
             summary.text = "নির্বাচিত: ${picked.size} টি (${sizeText(total)})"
-        }
-
-        fun styleTabs() {
-            tabButtons.forEachIndexed { i, b ->
-                val on = i == tab
-                b.background = rounded(if (on) "#1565C0" else "#ECEFF1")
-                b.setTextColor(if (on) Color.WHITE else Color.parseColor("#263238"))
-            }
         }
 
         fun load() {
             generation++
             val mine = generation
+            val which = tab
             entries = emptyList()
             adapter.notifyDataSetChanged()
-            list.visibility = View.GONE
+            grid.visibility = View.GONE
             emptyBox.visibility = View.VISIBLE
             permButton.visibility = View.GONE
             message.text = "লোড হচ্ছে..."
-            if (tab == 3 && Build.VERSION.SDK_INT >= 30 && !Environment.isExternalStorageManager()) {
-                message.text = "ডকুমেন্ট ও জিপ ফাইল দেখতে 'সব ফাইলের অনুমতি' লাগবে। নিচের বাটন চেপে অনুমতি দিয়ে ফিরে আসুন।"
+            val needAll = (which == 3 || which == 5) && Build.VERSION.SDK_INT >= 30 &&
+                !Environment.isExternalStorageManager()
+            if (needAll) {
+                message.text = "এই ট্যাবের ফাইল দেখতে 'সব ফাইলের অনুমতি' লাগবে। নিচের বাটন চেপে অনুমতি দিয়ে ফিরে আসুন।"
                 permButton.visibility = View.VISIBLE
                 return
             }
-            val which = tab
-            Thread {
+            pool.execute {
                 val result = try {
                     loadCategory(which)
                 } catch (e: Exception) {
                     emptyList<Entry>()
                 }
                 runOnUiThread {
-                    if (mine == generation) {
+                    if (mine == generation && screen == "select") {
                         entries = result
                         adapter.notifyDataSetChanged()
                         if (result.isEmpty()) {
-                            message.text = if (which == 3) {
-                                "কিছু পাওয়া যায়নি। না পেলে 'অন্য জায়গা থেকে' বাটন ব্যবহার করুন।"
-                            } else {
-                                "কিছু পাওয়া যায়নি (অনুমতি দেওয়া আছে কিনা দেখুন)"
-                            }
+                            message.text = "কিছু পাওয়া যায়নি। না পেলে উপরের 🗂 বাটন ব্যবহার করুন।"
                         } else {
-                            list.visibility = View.VISIBLE
+                            grid.visibility = View.VISIBLE
                             emptyBox.visibility = View.GONE
                         }
                     }
                 }
-            }.start()
-        }
-
-        tabButtons.forEachIndexed { index, b ->
-            b.setOnClickListener {
-                tab = index
-                styleTabs()
-                load()
             }
         }
 
-        list.setOnItemClickListener { _, _, position, _ ->
+        fun toggleAll() {
+            val keys = entries.map { it.item.uri.toString() }
+            val allOn = keys.isNotEmpty() && keys.all { picked.containsKey(it) }
+            if (allOn) {
+                for (k in keys) picked.remove(k)
+            } else {
+                for (e in entries) picked[e.item.uri.toString()] = e.item
+            }
+            adapter.notifyDataSetChanged()
+            updateCount()
+        }
+
+        val chipViews = ArrayList<LinearLayout>()
+        val chipRow = LinearLayout(this).apply { setPadding(dp(2), dp(2), dp(2), dp(8)) }
+        fun styleChips() {
+            chipViews.forEachIndexed { i, v ->
+                v.background = if (kinds[i] == tab) solid("#BFE8C7", 18) else null
+            }
+        }
+        for (kind in kinds) {
+            val circle = tv(catGlyphs[kind], 18f, "#FFFFFF", true).apply {
+                gravity = Gravity.CENTER
+                background = solid(catColors[kind], 22)
+                layoutParams = LinearLayout.LayoutParams(dp(44), dp(44))
+            }
+            val chip = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                gravity = Gravity.CENTER_HORIZONTAL
+                setPadding(dp(8), dp(6), dp(8), dp(6))
+                addView(circle)
+                addView(tv(catNames[kind], 12f, "#14532D").apply {
+                    gravity = Gravity.CENTER
+                    setPadding(0, dp(3), 0, 0)
+                })
+                setOnClickListener {
+                    tab = kind
+                    styleChips()
+                    load()
+                }
+            }
+            chipViews += chip
+            chipRow.addView(chip, LinearLayout.LayoutParams(-2, -2).apply { rightMargin = dp(2) })
+        }
+
+        grid.setOnItemClickListener { _, view, position, _ ->
+            if (position >= entries.size) return@setOnItemClickListener
             val e = entries[position]
             val key = e.item.uri.toString()
             if (picked.containsKey(key)) {
                 picked.remove(key)
             } else {
                 picked[key] = e.item
+                flyToSend(view, thumbs.get(key), glyphFor(e), sendBtn)
             }
             adapter.notifyDataSetChanged()
-            updateSummary()
+            updateCount()
         }
 
-        val allButton = button("☑ সব", "#00838F") {
-            val keys = entries.map { it.item.uri.toString() }
-            val allOn = keys.isNotEmpty() && keys.all { picked.containsKey(it) }
-            if (allOn) {
-                keys.forEach { picked.remove(it) }
-            } else {
-                entries.forEach { picked[it.item.uri.toString()] = it.item }
-            }
+        val titleBox = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(12), 0, 0, 0)
+            addView(tv("ফাইল বাছাই করুন", 20f, "#FFFFFF", true))
+            addView(summary)
+        }
+        val bar = LinearLayout(this).apply {
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(16), dp(10), dp(12), dp(10))
+            addView(iconButton("←") { showHome() })
+            addView(titleBox, lp(0, -2, 1f))
+            addView(iconButton("☑") { toggleAll() })
+            addView(iconButton("🗂") { pickFile() })
+        }
+        val panel = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = solid("#EAF7EC", 26)
+            setPadding(dp(10), dp(8), dp(10), dp(8))
+            addView(HorizontalScrollView(this@MainActivity).apply {
+                isHorizontalScrollBarEnabled = false
+                addView(chipRow)
+            })
+            addView(frame, LinearLayout.LayoutParams(-1, 0, 1f))
+        }
+        val root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            addView(bar)
+            addView(panel, LinearLayout.LayoutParams(-1, 0, 1f).apply {
+                leftMargin = dp(12)
+                rightMargin = dp(12)
+            })
+            addView(sendBtn, LinearLayout.LayoutParams(-1, -2).apply {
+                setMargins(dp(24), dp(12), dp(24), dp(16))
+            })
+        }
+
+        selectRefresh = {
             adapter.notifyDataSetChanged()
-            updateSummary()
+            updateCount()
         }
-        val cancelButton = button("✖ বাতিল", "#78909C") { dialog.dismiss() }
-        val okButton = button("✔ নিশ্চিত", "#2E7D32") {
-            if (picked.isEmpty()) {
-                Toast.makeText(this@MainActivity, "আগে কিছু বাছাই করুন", Toast.LENGTH_SHORT).show()
-            } else {
-                items = picked.values.toList()
-                updateFileInfo()
-                updateButtons()
-                dialog.dismiss()
-            }
-        }
-        val bottom = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            setPadding(dp(8), dp(8), dp(8), dp(8))
-        }
-        for (b in listOf(allButton, cancelButton, okButton)) {
-            b.textSize = 15f
-            val lp = LinearLayout.LayoutParams(0, -2, 1f)
-            lp.leftMargin = dp(4)
-            lp.rightMargin = dp(4)
-            bottom.addView(b, lp)
-        }
-
-        root.addView(header)
-        root.addView(tabScroll)
-        root.addView(frame, LinearLayout.LayoutParams(-1, 0, 1f))
-        root.addView(summary, LinearLayout.LayoutParams(-1, -2))
-        root.addView(bottom, LinearLayout.LayoutParams(-1, -2))
-
-        browserReload = { load() }
-        dialog.setOnDismissListener { browserReload = null }
-        dialog.setContentView(root)
-        dialog.window?.setLayout(
-            WindowManager.LayoutParams.MATCH_PARENT,
-            WindowManager.LayoutParams.MATCH_PARENT
-        )
-        dialog.show()
-        styleTabs()
-        updateSummary()
+        selectReload = { load() }
+        setScreen("select", root)
+        styleChips()
+        updateCount()
         load()
     }
 
-    // ---------- সিস্টেম ফাইল-পিকার ----------
+    // ---------- সিস্টেম ফাইল-পিকার (অন্য জায়গার ফাইলের জন্য) ----------
 
     private fun pickFile() {
         val intent = Intent(Intent.ACTION_OPEN_DOCUMENT)
@@ -776,6 +1686,7 @@ class MainActivity : Activity() {
         startActivityForResult(intent, 2)
     }
 
+    @Suppress("OVERRIDE_DEPRECATION")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
         if (requestCode != 2 || resultCode != RESULT_OK) return
@@ -786,10 +1697,8 @@ class MainActivity : Activity() {
         } else {
             data?.data?.let { uris += it }
         }
-        if (uris.isEmpty()) return
-        items = uris.map { Item(it, fileName(it), fileSize(it), fileModified(it)) }
-        updateFileInfo()
-        updateButtons()
+        for (u in uris) picked[u.toString()] = Item(u, fileName(u), fileSize(u), fileModified(u))
+        selectRefresh?.invoke()
     }
 
     private fun safeName(raw: String): String {
@@ -808,7 +1717,8 @@ class MainActivity : Activity() {
                 val column = it.getColumnIndex(OpenableColumns.DISPLAY_NAME)
                 if (column >= 0 && it.moveToFirst()) return safeName(it.getString(column))
             }
-        } catch (e: Exception) {}
+        } catch (e: Exception) {
+        }
         return "file_${System.currentTimeMillis()}"
     }
 
@@ -818,7 +1728,8 @@ class MainActivity : Activity() {
                 val column = it.getColumnIndex(OpenableColumns.SIZE)
                 if (column >= 0 && it.moveToFirst() && !it.isNull(column)) return it.getLong(column)
             }
-        } catch (e: Exception) {}
+        } catch (e: Exception) {
+        }
         return -1L
     }
 
@@ -828,28 +1739,9 @@ class MainActivity : Activity() {
                 val column = it.getColumnIndex(DocumentsContract.Document.COLUMN_LAST_MODIFIED)
                 if (column >= 0 && it.moveToFirst() && !it.isNull(column)) return it.getLong(column)
             }
-        } catch (e: Exception) {}
-        return 0L
-    }
-
-    private fun sendFile() {
-        val list = items
-        if (list.isEmpty()) return show("আগে ফাইল বাছাই করুন")
-        if (useDirect) {
-            sendDirect(list)
-            return
+        } catch (e: Exception) {
         }
-        if (endpoint == null) return show("আগে সংযোগ করুন")
-        nearbyQueue = list.toMutableList()
-        nearbyTotal = list.size
-        nearbyDone = 0
-        sendNextNearby()
-    }
-
-    private fun sendFailed(message: String) {
-        sendingId = null
-        show(message)
-        updateButtons()
+        return 0L
     }
 
     // ---------- অসম্পূর্ণ ফাইল (রিজিউমের জন্য) ----------
@@ -870,7 +1762,8 @@ class MainActivity : Activity() {
         try {
             val limit = System.currentTimeMillis() - 7L * 24 * 3600 * 1000
             partialDir().listFiles()?.forEach { if (it.lastModified() < limit) it.delete() }
-        } catch (e: Exception) {}
+        } catch (e: Exception) {
+        }
     }
 
     private fun clearPartials() {
@@ -964,14 +1857,20 @@ class MainActivity : Activity() {
             .addOnFailureListener { show("সমস্যা: ${it.message}") }
     }
 
+    private fun sendFailed(message: String) {
+        sendingId = null
+        show(message)
+    }
+
     private fun sendNextNearby() {
         val target = endpoint ?: return sendFailed("সংযোগ নেই")
         val item = nearbyQueue.firstOrNull()
         if (item == null) {
             sendingId = null
-            show("সব ফাইল পাঠানো হয়েছে ✅ ($nearbyDone টি)\n$nearbyLastDetail")
-            updateFileInfo()
-            updateButtons()
+            updateTransfer(
+                true, fmtFiles(nearbyTotal), nearbyTotalBytes, nearbyTotalBytes, nearbyLastSpeed, ""
+            )
+            show("সব ফাইল পাঠানো হয়েছে ✅ ($nearbyDone টি)")
             return
         }
         try {
@@ -979,9 +1878,7 @@ class MainActivity : Activity() {
                 ?: return sendFailed("ফাইল খোলা যায়নি: ${item.name}")
             val payload = Payload.fromFile(pfd)
             sendingId = payload.id
-            progress.progress = 0
             show("পাঠানো শুরু হচ্ছে... (${nearbyDone + 1}/$nearbyTotal)")
-            updateButtons()
             val info = "${payload.id}|${item.name}"
             client.sendPayload(target, Payload.fromBytes(info.toByteArray()))
                 .addOnFailureListener { sendFailed("নাম পাঠানো যায়নি: ${it.message}") }
@@ -1001,6 +1898,7 @@ class MainActivity : Activity() {
                 saveIfReady(fileId)
             } else if (payload.type == Payload.Type.FILE) {
                 incoming[payload.id] = payload
+                if (screen != "transfer") beginTransfer(false)
                 show("ফাইল আসছে...")
             }
         }
@@ -1011,34 +1909,34 @@ class MainActivity : Activity() {
             if (!sending && fileId !in incoming) return
             val now = SystemClock.elapsedRealtime()
             val start = startTimes.getOrPut(fileId) { now }
-            val seconds = (now - start) / 1000.0
-            val megabytes = update.bytesTransferred / 1048576.0
-            val speed = if (seconds > 0.5) megabytes / seconds else 0.0
-            val detail = "%.1f MB, %.2f MB/s".format(megabytes, speed)
-            val percent = if (update.totalBytes > 0) {
-                (update.bytesTransferred * 100 / update.totalBytes).toInt()
-            } else 0
-            progress.progress = percent
+            val seconds = maxOf((now - start) / 1000.0, 0.5)
+            val moved = update.bytesTransferred
+            val speed = moved / 1048576.0 / seconds
             when (update.status) {
                 PayloadTransferUpdate.Status.IN_PROGRESS -> {
-                    val text = if (sending) {
-                        "পাঠানো হচ্ছে (${nearbyDone + 1}/$nearbyTotal)"
-                    } else "গ্রহণ করা হচ্ছে"
-                    show("$text: $percent%\n$detail")
+                    if (sending) {
+                        val current = nearbyQueue.firstOrNull()?.name ?: ""
+                        updateTransfer(
+                            true, fmtFiles(nearbyTotal), nearbyTotalBytes, nearbyDoneBytes + moved,
+                            speed, "(${nearbyDone + 1}/$nearbyTotal) $current"
+                        )
+                    } else {
+                        updateTransfer(false, "1 ফাইল", update.totalBytes, moved, speed, names[fileId] ?: "")
+                    }
                 }
                 PayloadTransferUpdate.Status.SUCCESS -> {
-                    progress.progress = 100
                     startTimes.remove(fileId)
                     if (sending) {
                         val finished = nearbyQueue.firstOrNull()
                         if (finished != null) {
                             nearbyQueue.removeAt(0)
                             items = items - finished
+                            nearbyDoneBytes += maxOf(finished.size, 0L)
+                            addHistory(finished.name, finished.size, true)
                         }
                         nearbyDone++
-                        nearbyLastDetail = detail
+                        nearbyLastSpeed = speed
                         sendingId = null
-                        updateFileInfo()
                         sendNextNearby()
                     } else {
                         done += fileId
@@ -1048,8 +1946,8 @@ class MainActivity : Activity() {
                 PayloadTransferUpdate.Status.FAILURE,
                 PayloadTransferUpdate.Status.CANCELED -> {
                     startTimes.remove(fileId)
-                    if (sending) sendFailed("পাঠানো ব্যর্থ ($detail)")
-                    else show("গ্রহণ ব্যর্থ ($detail)")
+                    if (sending) sendFailed("পাঠানো ব্যর্থ")
+                    else show("গ্রহণ ব্যর্থ")
                 }
             }
         }
@@ -1071,25 +1969,14 @@ class MainActivity : Activity() {
                 client.stopAdvertising()
                 client.stopDiscovery()
                 endpoint = id
-                show("সংযোগ হয়েছে ✅")
-                updateButtons()
+                onConnected()
             } else show("সংযোগ হয়নি, আবার চেষ্টা করুন")
-        }
-
-        override fun onBandwidthChanged(id: String, info: BandwidthInfo) {
-            val level = when (info.quality) {
-                BandwidthInfo.Quality.HIGH -> "দ্রুত 🚀"
-                BandwidthInfo.Quality.MEDIUM -> "মাঝারি"
-                else -> "ধীর 🐢"
-            }
-            qualityInfo.text = "সংযোগের মান: $level"
         }
 
         override fun onDisconnected(id: String) {
             endpoint = null
             sendingId = null
             show("সংযোগ বিচ্ছিন্ন")
-            updateButtons()
         }
     }
 
@@ -1109,20 +1996,23 @@ class MainActivity : Activity() {
     private fun saveIfReady(fileId: Long) {
         if (fileId !in done) return
         val name = names[fileId] ?: return
-        val source = incoming[fileId]?.asFile()?.asUri() ?: return
+        val payload = incoming[fileId] ?: return
+        val source = payload.asFile()?.asUri() ?: return
+        val size = payload.asFile()?.size ?: 0L
         done -= fileId
         incoming.remove(fileId)
         names.remove(fileId)
         Thread {
-            val message = try {
+            try {
                 val saved = saveToMyShare(name) { out ->
                     contentResolver.openInputStream(source)!!.use { it.copyTo(out, 256 * 1024) }
                 }
-                "সেভ হয়েছে ✅ $folderName/$saved"
+                addHistory(saved, size, false)
+                updateTransfer(false, "1 ফাইল", size, size, 0.0, saved)
+                show("সেভ হয়েছে ✅ $folderName/$saved")
             } catch (e: Exception) {
-                "সেভ করা যায়নি: ${e.message}"
+                show("সেভ করা যায়নি: ${e.message}")
             }
-            runOnUiThread { show(message) }
         }.start()
     }
 
@@ -1149,10 +2039,7 @@ class MainActivity : Activity() {
         val c = channel
         if (m == null || c == null) return show("এই ফোনে Wi-Fi Direct নেই")
         try {
-            m.discoverPeers(
-                c,
-                listener("প্রেরকের জন্য অপেক্ষা করছি...\nঅন্য ফোনে 'ফোন খুঁজুন' চাপুন")
-            )
+            m.discoverPeers(c, listener("প্রেরকের জন্য অপেক্ষা করছি...\nঅন্য ফোনে Send চাপতে বলুন"))
         } catch (e: SecurityException) {
             show("সব পারমিশন Allow করুন")
         }
@@ -1184,7 +2071,8 @@ class MainActivity : Activity() {
 
     private fun showPeers(devices: List<WifiP2pDevice>) {
         if (!searching) return
-        peersBox.removeAllViews()
+        val box = peersBox ?: return
+        box.removeAllViews()
         if (devices.isEmpty()) {
             show("ফোন খোঁজা হচ্ছে...")
             return
@@ -1192,7 +2080,12 @@ class MainActivity : Activity() {
         show("ফোন বেছে নিন:")
         for (d in devices) {
             val name = (d.deviceName ?: "").ifBlank { d.deviceAddress }
-            add(peersBox, button("📱  $name", "#00838F") { connectTo(d) })
+            val row = tv("📱  $name", 17f, "#14532D", true).apply {
+                background = solid("#E8F5E9", 18)
+                setPadding(dp(18), dp(16), dp(18), dp(16))
+                setOnClickListener { connectTo(d) }
+            }
+            box.addView(row, lp(-1, -2).apply { topMargin = dp(10) })
         }
     }
 
@@ -1270,13 +2163,7 @@ class MainActivity : Activity() {
                 val input = DataInputStream(BufferedInputStream(s.getInputStream(), 262144))
                 dataOut = out
                 ok = true
-                runOnUiThread {
-                    searching = false
-                    peersBox.removeAllViews()
-                    qualityInfo.text = "সংযোগের মান: Wi-Fi Direct 🚀"
-                    show("সংযোগ হয়েছে ✅")
-                    updateButtons()
-                }
+                runOnUiThread { onConnected() }
                 readLoop(input, out)
             } catch (e: Exception) {
                 val message = e.message ?: ""
@@ -1311,7 +2198,6 @@ class MainActivity : Activity() {
 
     private fun setReceiving(value: Boolean) {
         receivingNow = value
-        runOnUiThread { updateButtons() }
     }
 
     private fun receiveFile(input: DataInputStream, out: DataOutputStream, buffer: ByteArray) {
@@ -1336,6 +2222,7 @@ class MainActivity : Activity() {
             return
         }
         setReceiving(true)
+        runOnUiThread { if (screen != "transfer") beginTransfer(false) }
         val start = SystemClock.elapsedRealtime()
         var got = offset
         try {
@@ -1360,7 +2247,8 @@ class MainActivity : Activity() {
                         val now = SystemClock.elapsedRealtime()
                         if (now - last > 250) {
                             last = now
-                            reportProgress("গ্রহণ করা হচ্ছে", got, size, start, offset)
+                            val sec = maxOf((now - start) / 1000.0, 0.3)
+                            updateTransfer(false, "1 ফাইল", size, got, (got - offset) / 1048576.0 / sec, name)
                         }
                     }
                 }
@@ -1370,23 +2258,28 @@ class MainActivity : Activity() {
             }
             runOnUiThread { show("$folderName ফোল্ডারে সেভ হচ্ছে...") }
             var saveOk = true
+            var savedName = name
             var message: String
             try {
-                val saved = saveToMyShare(name) { o ->
+                savedName = saveToMyShare(name) { o ->
                     partial.inputStream().use { it.copyTo(o, 256 * 1024) }
                 }
                 partial.delete()
-                message = "সেভ হয়েছে ✅ $folderName/$saved"
+                message = "সেভ হয়েছে ✅ $folderName/$savedName"
             } catch (e: Exception) {
                 saveOk = false
-                message = "সেভ করা যায়নি: ${e.message}\nজায়গা খালি করে প্রেরককে আবার সেন্ড করতে বলুন"
+                message = "সেভ করা যায়নি: ${e.message}\nজায়গা খালি করে প্রেরককে আবার পাঠাতে বলুন"
             }
             synchronized(sendLock) {
                 out.writeByte(2)
                 out.writeByte(if (saveOk) 1 else 0)
                 out.flush()
             }
-            reportDone(message, size - offset, start)
+            val secs = maxOf((SystemClock.elapsedRealtime() - start) / 1000.0, 0.001)
+            val avg = (size - offset) / 1048576.0 / secs
+            if (saveOk) addHistory(savedName, size, false)
+            updateTransfer(false, "1 ফাইল", size, size, avg, savedName)
+            show(message)
         } finally {
             setReceiving(false)
         }
@@ -1410,23 +2303,23 @@ class MainActivity : Activity() {
         val out = dataOut ?: return show("আগে সংযোগ করুন")
         sendingNow = true
         failNote = ""
-        progress.progress = 0
-        show("পাঠানো শুরু হচ্ছে...")
-        updateButtons()
+        beginTransfer(true)
         Thread {
             val total = list.size
             var bytes = 0L
+            var completed = 0L
+            val grand = list.sumOf { maxOf(it.size, 0L) }
             val begin = SystemClock.elapsedRealtime()
             var dirty = false
             try {
                 for ((index, item) in list.withIndex()) {
-                    val prefix = "পাঠানো হচ্ছে (${index + 1}/$total)"
                     val pfd = contentResolver.openFileDescriptor(item.uri, "r")
                         ?: throw IOException("ফাইল খোলা যায়নি: ${item.name}")
                     try {
                         var size = pfd.statSize
                         if (size < 0) size = item.size
                         if (size < 0) throw IOException("ফাইলের সাইজ জানা যায়নি: ${item.name}")
+                        val overall = maxOf(grand, completed + size)
                         val offLatch = CountDownLatch(1)
                         val ackL = CountDownLatch(1)
                         offsetValue = 0L
@@ -1434,7 +2327,6 @@ class MainActivity : Activity() {
                         offsetLatch = offLatch
                         ackLatch = ackL
                         var sentFrom = 0L
-                        val start = SystemClock.elapsedRealtime()
                         synchronized(sendLock) {
                             dirty = true
                             out.writeByte(1)
@@ -1464,7 +2356,12 @@ class MainActivity : Activity() {
                                     val now = SystemClock.elapsedRealtime()
                                     if (now - last > 250) {
                                         last = now
-                                        reportProgress(prefix, sent, size, start, offset)
+                                        val sec = maxOf((now - begin) / 1000.0, 0.3)
+                                        val speed = (bytes + (sent - offset)) / 1048576.0 / sec
+                                        updateTransfer(
+                                            true, fmtFiles(total), overall, completed + sent, speed,
+                                            "(${index + 1}/$total) ${item.name}"
+                                        )
                                     }
                                 }
                             }
@@ -1479,24 +2376,25 @@ class MainActivity : Activity() {
                         if (!acked) throw IOException("নিশ্চিতকরণ পাওয়া যায়নি")
                         dirty = false
                         if (!ackOk) {
-                            throw IOException("প্রাপকের ফোনে সেভ হয়নি। জায়গা খালি করে আবার সেন্ড করুন")
+                            throw IOException("প্রাপকের ফোনে সেভ হয়নি। জায়গা খালি করে আবার পাঠান")
                         }
                         bytes += size - sentFrom
+                        completed += size
+                        addHistory(item.name, size, true)
                     } finally {
                         try { pfd.close() } catch (e: Exception) {}
                     }
                     runOnUiThread {
                         items = items - item
-                        updateFileInfo()
                     }
                 }
                 val seconds = maxOf((SystemClock.elapsedRealtime() - begin) / 1000.0, 0.001)
                 val speed = bytes / 1048576.0 / seconds
+                val finalCompleted = completed
+                updateTransfer(true, fmtFiles(total), finalCompleted, finalCompleted, speed, "")
                 runOnUiThread {
                     sendingNow = false
-                    progress.progress = 100
-                    show("সব ফাইল পাঠানো হয়েছে ✅ ($total টি)\n" + "%.2f MB/s (গড়)".format(speed))
-                    updateButtons()
+                    show("সব ফাইল পাঠানো হয়েছে ✅ ($total টি) • গড় " + "%.1f MB/s".format(speed))
                 }
             } catch (e: Exception) {
                 val note = "পাঠানো ব্যর্থ: ${e.message ?: "অজানা সমস্যা"}"
@@ -1507,30 +2405,9 @@ class MainActivity : Activity() {
                 runOnUiThread {
                     sendingNow = false
                     show(note + "\n" + resumeHint)
-                    updateButtons()
                 }
             }
         }.start()
-    }
-
-    private fun reportProgress(label: String, current: Long, total: Long, start: Long, base: Long = 0L) {
-        val seconds = (SystemClock.elapsedRealtime() - start) / 1000.0
-        val mb = current / 1048576.0
-        val speed = if (seconds > 0.3) (current - base) / 1048576.0 / seconds else 0.0
-        val percent = if (total > 0) (current * 100 / total).toInt() else 0
-        runOnUiThread {
-            progress.progress = percent
-            show("$label: $percent%\n" + "%.1f MB • %.2f MB/s".format(mb, speed))
-        }
-    }
-
-    private fun reportDone(text: String, transferred: Long, start: Long) {
-        val seconds = maxOf((SystemClock.elapsedRealtime() - start) / 1000.0, 0.001)
-        val speed = transferred / 1048576.0 / seconds
-        runOnUiThread {
-            progress.progress = 100
-            show(text + "\n" + "%.2f MB/s (গড়)".format(speed))
-        }
     }
 
     private fun linkLost(announce: Boolean) {
@@ -1549,10 +2426,10 @@ class MainActivity : Activity() {
             try { m.removeGroup(c, null) } catch (e: Exception) {}
         }
         if (announce && hadLink) {
+            tTitle?.text = "⚠ সংযোগ বিচ্ছিন্ন"
             show(if (failNote.isNotEmpty()) failNote + "\n" + resumeHint else "সংযোগ বিচ্ছিন্ন")
         }
         failNote = ""
-        updateButtons()
     }
 
     override fun onDestroy() {
@@ -1569,6 +2446,7 @@ class MainActivity : Activity() {
         if (receiverRegistered) {
             try { unregisterReceiver(p2pReceiver) } catch (e: Exception) {}
         }
+        pool.shutdownNow()
         super.onDestroy()
     }
 }
