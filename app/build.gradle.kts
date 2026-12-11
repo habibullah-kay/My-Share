@@ -9,8 +9,16 @@ android {
         applicationId = "com.habibitservice.myshare"
         minSdk = 24
         targetSdk = 35
-        versionCode = 1
-        versionName = "1.0"
+        versionCode = System.getenv("GITHUB_RUN_NUMBER")?.toInt() ?: 1
+        versionName = "1.0.$versionCode"
+    }
+    signingConfigs {
+        getByName("debug") {
+            storeFile = rootProject.file("myshare.jks")
+            storePassword = System.getenv("KEYSTORE_PASSWORD")
+            keyAlias = "myshare"
+            keyPassword = System.getenv("KEYSTORE_PASSWORD")
+        }
     }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
@@ -20,4 +28,5 @@ android {
 }
 dependencies {
     implementation("com.google.android.gms:play-services-nearby:19.3.0")
+    implementation("com.google.zxing:core:3.5.3")
 }
