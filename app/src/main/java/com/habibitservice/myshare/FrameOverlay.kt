@@ -10,10 +10,12 @@ import android.graphics.Path
 import android.graphics.RectF
 import android.view.View
 import android.view.animation.LinearInterpolator
+import kotlin.math.min
 
 internal class FrameOverlay(context: Context) : View(context) {
 
-    private val density = context.resources.displayMetrics.density
+    private val density =
+        context.resources.displayMetrics.density
 
     private val dim = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = Color.parseColor("#AA000000")
@@ -65,7 +67,7 @@ internal class FrameOverlay(context: Context) : View(context) {
 
         val w = width.toFloat()
         val h = height.toFloat()
-        val side = minOf(w, h) * 0.68f
+        val side = min(w, h) * 0.68f
 
         val left = (w - side) / 2f
         val top = (h - side) / 2f - h * 0.04f
@@ -106,6 +108,12 @@ internal class FrameOverlay(context: Context) : View(context) {
         val pad = 16f * density
         val y = t + pad + (side - 2 * pad) * progress
 
-        canvas.drawLine(l + pad, y, r - pad, y, line)
+        canvas.drawLine(
+            l + pad,
+            y,
+            r - pad,
+            y,
+            line
+        )
     }
 }
