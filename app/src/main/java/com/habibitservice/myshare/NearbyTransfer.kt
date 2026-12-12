@@ -1,9 +1,20 @@
 package com.habibitservice.myshare
 
 import android.app.AlertDialog
-import android.os.Build
 import android.os.SystemClock
-import com.google.android.gms.nearby.connection.*
+import com.google.android.gms.nearby.connection.AdvertisingOptions
+import com.google.android.gms.nearby.connection.ConnectionInfo
+import com.google.android.gms.nearby.connection.ConnectionLifecycleCallback
+import com.google.android.gms.nearby.connection.ConnectionOptions
+import com.google.android.gms.nearby.connection.ConnectionResolution
+import com.google.android.gms.nearby.connection.ConnectionType
+import com.google.android.gms.nearby.connection.DiscoveredEndpointInfo
+import com.google.android.gms.nearby.connection.DiscoveryOptions
+import com.google.android.gms.nearby.connection.EndpointDiscoveryCallback
+import com.google.android.gms.nearby.connection.Payload
+import com.google.android.gms.nearby.connection.PayloadCallback
+import com.google.android.gms.nearby.connection.PayloadTransferUpdate
+import com.google.android.gms.nearby.connection.Strategy
 import kotlin.math.max
 
 internal fun MainActivity.nearbyReceive() {
@@ -12,7 +23,7 @@ internal fun MainActivity.nearbyReceive() {
         .setConnectionType(ConnectionType.DISRUPTIVE)
         .build()
 
-    client.startAdvertising(Build.MODEL, serviceId, connection, options)
+    client.startAdvertising("MS|$qrId|${deviceName()}", serviceId, connection, options)
         .addOnSuccessListener { show("প্রেরকের জন্য অপেক্ষা করছি...") }
         .addOnFailureListener { show("সমস্যা: ${it.message}") }
 }
@@ -82,12 +93,38 @@ internal fun MainActivity.createPayloadCallback(): PayloadCallback {
 
         override fun onPayloadReceived(id: String, payload: Payload) {
             if (payload.type == Payload.Type.BYTES) {
-                val parts = String(payload.asBytes()!!).split("|", limit = 2)
-                val fileId = parts[0].toLong()
+                val bytes = payload.asBytes() ?: return
+                val text = String(bytes)
+
+                if (text.startsWith("AUTH|")) {
+                    activity.handleAuth(id, text.substring(5))
+                    return
+                }
+
+                if (text == "AUTHOK") {
+                    activity.handleAuthOk()
+                    return
+                }
+
+                if (activity.awaitingProof) {
+                    activity.client.disconnectFromEndpoint(id)
+                    return
+                }
+
+                val parts = text.split("|", limit = 2)
+                val fileId = parts[0].toLongOrNull() ?: return
+                if (parts.size < 2) return
+
                 activity.names[fileId] = parts[1]
                 activity.saveIfReady(fileId)
 
             } else if (payload.type == Payload.Type.FILE) {
+
+                if (activity.awaitingProof) {
+                    activity.client.disconnectFromEndpoint(id)
+                    return
+                }
+
                 activity.incoming[payload.id] = payload
 
                 if (activity.screen != "transfer") {
@@ -196,22 +233,55 @@ internal fun MainActivity.createConnectionCallback():
             id: String,
             info: ConnectionInfo
         ) {
-            AlertDialog.Builder(activity)
-                .setTitle("${info.endpointName} এর সাথে যুক্ত হবেন?")
-                .setMessage(
-                    "দুই ফোনে কোড মিলিয়ে নিন: ${info.authenticationDigits}"
+            val raw = info.endpointName
+
+            if (activity.role != 2 && activity.pairSecret.isNotEmpty()) {
+                // প্রেরক: QR স্ক্যান করা হয়েছে, নিজে গ্রহণ করে প্রমাণ পাঠাবে
+                activity.proofToSend = makeProof(
+                    activity.pairSecret,
+                    info.authenticationDigits
                 )
-                .setCancelable(false)
-                .setPositiveButton("হ্যাঁ") { _, _ ->
-                    activity.client.acceptConnection(
-                        id,
-                        activity.payloads
+                activity.client.acceptConnection(id, activity.payloads)
+
+            } else if (
+                activity.role == 2 &&
+                activity.qrSecret.isNotEmpty() &&
+                raw.startsWith("MSQ|")
+            ) {
+                // প্রাপক: প্রমাণ না আসা পর্যন্ত কিছু নেবে না
+                activity.expectedProof = makeProof(
+                    activity.qrSecret,
+                    info.authenticationDigits
+                )
+                activity.awaitingProof = true
+                activity.client.acceptConnection(id, activity.payloads)
+
+                activity.host.postDelayed({
+                    if (activity.awaitingProof) {
+                        activity.awaitingProof = false
+                        activity.client.disconnectFromEndpoint(id)
+                        activity.show("যাচাই হয়নি, সংযোগ বাতিল")
+                    }
+                }, 10000)
+
+            } else {
+                AlertDialog.Builder(activity)
+                    .setTitle("${niceName(raw)} এর সাথে যুক্ত হবেন?")
+                    .setMessage(
+                        "দুই ফোনে কোড মিলিয়ে নিন: ${info.authenticationDigits}"
                     )
-                }
-                .setNegativeButton("না") { _, _ ->
-                    activity.client.rejectConnection(id)
-                }
-                .show()
+                    .setCancelable(false)
+                    .setPositiveButton("হ্যাঁ") { _, _ ->
+                        activity.client.acceptConnection(
+                            id,
+                            activity.payloads
+                        )
+                    }
+                    .setNegativeButton("না") { _, _ ->
+                        activity.client.rejectConnection(id)
+                    }
+                    .show()
+            }
         }
 
         override fun onConnectionResult(
@@ -222,8 +292,22 @@ internal fun MainActivity.createConnectionCallback():
                 activity.client.stopAdvertising()
                 activity.client.stopDiscovery()
                 activity.endpoint = id
-                activity.onConnected()
+
+                if (activity.role != 2 && activity.pairSecret.isNotEmpty()) {
+                    activity.show("যাচাই করা হচ্ছে…")
+                    activity.client.sendPayload(
+                        id,
+                        Payload.fromBytes(
+                            ("AUTH|" + activity.proofToSend).toByteArray()
+                        )
+                    )
+                } else if (activity.awaitingProof) {
+                    activity.show("যাচাই করা হচ্ছে…")
+                } else {
+                    activity.onConnected()
+                }
             } else {
+                activity.awaitingProof = false
                 activity.show("সংযোগ হয়নি, আবার চেষ্টা করুন")
             }
         }
@@ -231,6 +315,7 @@ internal fun MainActivity.createConnectionCallback():
         override fun onDisconnected(id: String) {
             activity.endpoint = null
             activity.sendingId = null
+            activity.awaitingProof = false
             activity.show("সংযোগ বিচ্ছিন্ন")
         }
     }
@@ -247,14 +332,26 @@ internal fun MainActivity.createDiscoveryCallback():
             id: String,
             info: DiscoveredEndpointInfo
         ) {
+            if (activity.pairId.isNotEmpty() &&
+                idOf(info.endpointName) != activity.pairId
+            ) {
+                return
+            }
+
             activity.client.stopDiscovery()
+
+            val me = if (activity.pairSecret.isNotEmpty()) {
+                "MSQ|${activity.pairId}|${activity.deviceName()}"
+            } else {
+                "MS|0|${activity.deviceName()}"
+            }
 
             val options = ConnectionOptions.Builder()
                 .setConnectionType(ConnectionType.DISRUPTIVE)
                 .build()
 
             activity.client.requestConnection(
-                Build.MODEL,
+                me,
                 id,
                 activity.connection,
                 options
