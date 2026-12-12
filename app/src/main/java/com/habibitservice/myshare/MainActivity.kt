@@ -1,101 +1,44 @@
 package com.habibitservice.myshare
 
-import android.Manifest.permission.*
-import android.animation.ObjectAnimator
-import android.animation.PropertyValuesHolder
-import android.animation.ValueAnimator
-import android.annotation.SuppressLint
 import android.app.Activity
-import android.app.AlertDialog
 import android.content.BroadcastReceiver
-import android.content.ContentUris
-import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
-import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
-import android.graphics.Canvas
 import android.graphics.Color
-import android.graphics.Paint
-import android.graphics.SweepGradient
-import android.graphics.Typeface
-import android.graphics.drawable.ColorDrawable
-import android.graphics.drawable.GradientDrawable
-import android.location.LocationManager
-import android.media.MediaScannerConnection
 import android.net.Uri
-import android.net.wifi.WpsInfo
-import android.net.wifi.p2p.WifiP2pConfig
-import android.net.wifi.p2p.WifiP2pDevice
-import android.net.wifi.p2p.WifiP2pInfo
 import android.net.wifi.p2p.WifiP2pManager
 import android.os.Build
 import android.os.Bundle
-import android.os.Environment
-import android.os.Looper
-import android.os.ParcelFileDescriptor
-import android.os.SystemClock
-import android.provider.DocumentsContract
-import android.provider.MediaStore
-import android.provider.OpenableColumns
-import android.provider.Settings
-import android.text.TextUtils
 import android.util.LruCache
-import android.util.Size
-import android.view.Gravity
-import android.view.View
-import android.view.ViewGroup
-import android.view.ViewOutlineProvider
 import android.view.WindowManager
-import android.view.animation.AccelerateDecelerateInterpolator
-import android.view.animation.LinearInterpolator
-import android.webkit.MimeTypeMap
-import android.widget.BaseAdapter
 import android.widget.FrameLayout
-import android.widget.GridView
-import android.widget.HorizontalScrollView
 import android.widget.ImageView
 import android.widget.LinearLayout
-import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
 import com.google.android.gms.nearby.Nearby
-import com.google.android.gms.nearby.connection.*
-import org.json.JSONArray
-import org.json.JSONObject
-import java.io.BufferedInputStream
-import java.io.BufferedOutputStream
-import java.io.DataInputStream
+import com.google.android.gms.nearby.connection.ConnectionLifecycleCallback
+import com.google.android.gms.nearby.connection.EndpointDiscoveryCallback
+import com.google.android.gms.nearby.connection.Payload
+import com.google.android.gms.nearby.connection.PayloadCallback
 import java.io.DataOutputStream
-import java.io.EOFException
 import java.io.File
-import java.io.FileInputStream
-import java.io.FileOutputStream
-import java.io.IOException
-import java.io.OutputStream
-import java.net.InetSocketAddress
 import java.net.ServerSocket
 import java.net.Socket
-import java.security.MessageDigest
-import java.text.SimpleDateFormat
-import java.util.Date
-import java.util.Locale
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
-import java.util.concurrent.TimeUnit
-import kotlin.math.cos
-import kotlin.math.sin
 
 class MainActivity : Activity() {
 
-    internal val appTitle = "My Share"
+    internal val appTitle = TransferConfig.APP_NAME
     internal val client by lazy { Nearby.getConnectionsClient(this) }
-    internal val serviceId = "com.habibitservice.myshare"
-    internal val port = 8988
-    internal val folderName = "My Share"
-    internal val resumeHint = "আবার সংযোগ করে Send চাপলে যেখানে থেমেছিল সেখান থেকে চলবে"
+    internal val serviceId = TransferConfig.SERVICE_ID
+    internal val port = TransferConfig.DIRECT_PORT
+    internal val folderName = TransferConfig.SAVE_FOLDER
+    internal val resumeHint = TransferConfig.RESUME_MESSAGE
 
     internal val prefs by lazy {
         getSharedPreferences("settings", MODE_PRIVATE)
@@ -111,6 +54,8 @@ class MainActivity : Activity() {
     internal lateinit var overlay: FrameLayout
 
     internal var screen = ""
+
+    // 0 = কিছু না, 1 = পাঠাচ্ছি, 2 = নিচ্ছি, 3 = শুধু সংযোগ
     internal var role = 0
 
     @Volatile
@@ -119,10 +64,12 @@ class MainActivity : Activity() {
     internal val thumbs = LruCache<String, Bitmap>(120)
     internal val pool = Executors.newFixedThreadPool(4)
 
+    // Screen references
     internal var homeTitle: TextView? = null
     internal var homeSub: TextView? = null
     internal var radarSub: TextView? = null
     internal var peersBox: LinearLayout? = null
+    internal var qrImage: ImageView? = null
 
     internal var tTitle: TextView? = null
     internal var tFiles: TextView? = null
@@ -153,6 +100,25 @@ class MainActivity : Activity() {
     @Volatile
     internal var failNote = ""
 
+    // QR pairing (receiver side)
+    internal var qrId = ""
+    internal var qrSecret = ""
+    internal var expectedProof = ""
+
+    @Volatile
+    internal var awaitingProof = false
+
+    internal var ownP2pName = ""
+    internal var ownP2pAddress = ""
+
+    // QR pairing (sender side)
+    internal var pairId = ""
+    internal var pairSecret = ""
+    internal var pairName = ""
+    internal var pairAddr = ""
+    internal var pairConnecting = false
+    internal var proofToSend = ""
+
     // Nearby
     internal var endpoint: String? = null
     internal var sendingId: Long? = null
@@ -167,6 +133,10 @@ class MainActivity : Activity() {
     internal val incoming = mutableMapOf<Long, Payload>()
     internal val done = mutableSetOf<Long>()
     internal val startTimes = mutableMapOf<Long, Long>()
+
+    internal val payloads: PayloadCallback by lazy { createPayloadCallback() }
+    internal val connection: ConnectionLifecycleCallback by lazy { createConnectionCallback() }
+    internal val discovery: EndpointDiscoveryCallback by lazy { createDiscoveryCallback() }
 
     // Wi-Fi Direct
     internal var p2p: WifiP2pManager? = null
@@ -209,7 +179,6 @@ class MainActivity : Activity() {
             when (intent.action) {
 
                 WifiP2pManager.WIFI_P2P_STATE_CHANGED_ACTION -> {
-
                     val state = intent.getIntExtra(
                         WifiP2pManager.EXTRA_WIFI_STATE,
                         -1
@@ -226,6 +195,10 @@ class MainActivity : Activity() {
 
                 WifiP2pManager.WIFI_P2P_CONNECTION_CHANGED_ACTION -> {
                     checkConnection()
+                }
+
+                WifiP2pManager.WIFI_P2P_THIS_DEVICE_CHANGED_ACTION -> {
+                    rememberOwn(deviceFrom(intent))
                 }
             }
         }
@@ -245,10 +218,17 @@ class MainActivity : Activity() {
             cleanOldPartials()
         }.start()
 
-        setContentView(R.layout.activity_main)
+        val rootFrame = FrameLayout(this)
+        rootFrame.fitsSystemWindows = true
+        rootFrame.background = gradient("#1FA64F", "#0A4B27", 0)
 
-        host = findViewById(R.id.mainHost)
-        overlay = findViewById(R.id.mainOverlay)
+        host = FrameLayout(this)
+        overlay = FrameLayout(this)
+
+        rootFrame.addView(host, FrameLayout.LayoutParams(-1, -1))
+        rootFrame.addView(overlay, FrameLayout.LayoutParams(-1, -1))
+
+        setContentView(rootFrame)
 
         showHome()
 
@@ -260,11 +240,11 @@ class MainActivity : Activity() {
 
             channel = p2p?.initialize(this, mainLooper, null)
 
-            val filter = IntentFilter().apply {
-                addAction(WifiP2pManager.WIFI_P2P_STATE_CHANGED_ACTION)
-                addAction(WifiP2pManager.WIFI_P2P_PEERS_CHANGED_ACTION)
-                addAction(WifiP2pManager.WIFI_P2P_CONNECTION_CHANGED_ACTION)
-            }
+            val filter = IntentFilter()
+            filter.addAction(WifiP2pManager.WIFI_P2P_STATE_CHANGED_ACTION)
+            filter.addAction(WifiP2pManager.WIFI_P2P_PEERS_CHANGED_ACTION)
+            filter.addAction(WifiP2pManager.WIFI_P2P_CONNECTION_CHANGED_ACTION)
+            filter.addAction(WifiP2pManager.WIFI_P2P_THIS_DEVICE_CHANGED_ACTION)
 
             if (Build.VERSION.SDK_INT >= 33) {
                 registerReceiver(
@@ -352,9 +332,11 @@ class MainActivity : Activity() {
         pending = null
     }
 
+    internal fun isReady(): Boolean =
+        if (useDirect) dataOut != null else endpoint != null
+
     // Reset and start
 
-    @SuppressLint("MissingPermission")
     internal fun fullReset() {
 
         client.stopAdvertising()
@@ -396,9 +378,15 @@ class MainActivity : Activity() {
         fullReset()
         lastMessage = ""
 
+        qrId = randomText(6)
+        qrSecret = randomText(16)
+        expectedProof = ""
+        awaitingProof = false
+
         showRadar()
 
         if (useDirect) {
+            readOwnDevice()
             show("প্রস্তুত হচ্ছে...")
             host.postDelayed({
                 if (role == 2) directWait()
@@ -424,18 +412,6 @@ class MainActivity : Activity() {
         }
     }
 
-    internal fun scanDevices() {
-
-        role = 3
-
-        lastMessage = ""
-
-        withPermissions {
-            showRadar()
-            discover()
-        }
-    }
-
     internal fun startSending() {
 
         if (picked.isEmpty()) {
@@ -454,6 +430,7 @@ class MainActivity : Activity() {
             sendFile()
         } else {
             withPermissions {
+                clearPairing()
                 lastMessage = ""
                 showRadar()
                 discover()
@@ -464,6 +441,7 @@ class MainActivity : Activity() {
     internal fun onConnected() {
 
         searching = false
+        clearPairing()
         peersBox?.removeAllViews()
 
         when {
@@ -485,16 +463,7 @@ class MainActivity : Activity() {
         }
     }
 
-    // File picker configuration
-
-    internal val docExts = listOf(
-        "pdf", "doc", "docx", "xls", "xlsx",
-        "ppt", "pptx", "txt", "csv", "rtf",
-        "odt", "ods", "odp", "epub", "zip",
-        "rar", "7z"
-    )
-
-    // System file picker
+    // System file picker result
 
     @Suppress("OVERRIDE_DEPRECATION")
     override fun onActivityResult(
@@ -533,221 +502,6 @@ class MainActivity : Activity() {
         }
 
         selectRefresh?.invoke()
-    }
-
-    // Nearby payload callback
-
-    internal val payloads = object : PayloadCallback() {
-
-        override fun onPayloadReceived(
-            id: String,
-            payload: Payload
-        ) {
-
-            if (payload.type == Payload.Type.BYTES) {
-
-                val parts = String(payload.asBytes()!!).split(
-                    "|",
-                    limit = 2
-                )
-
-                val fileId = parts[0].toLong()
-                names[fileId] = parts[1]
-
-                saveIfReady(fileId)
-
-            } else if (payload.type == Payload.Type.FILE) {
-
-                incoming[payload.id] = payload
-
-                if (screen != "transfer") {
-                    beginTransfer(false)
-                }
-
-                show("ফাইল আসছে...")
-            }
-        }
-
-        override fun onPayloadTransferUpdate(
-            id: String,
-            update: PayloadTransferUpdate
-        ) {
-
-            val fileId = update.payloadId
-            val sending = fileId == sendingId
-
-            if (!sending && fileId !in incoming) return
-
-            val now = SystemClock.elapsedRealtime()
-            val start = startTimes.getOrPut(fileId) { now }
-            val seconds = maxOf((now - start) / 1000.0, 0.5)
-
-            val moved = update.bytesTransferred
-            val speed = moved / 1048576.0 / seconds
-
-            when (update.status) {
-
-                PayloadTransferUpdate.Status.IN_PROGRESS -> {
-
-                    if (sending) {
-
-                        val current = nearbyQueue
-                            .firstOrNull()
-                            ?.name ?: ""
-
-                        updateTransfer(
-                            true,
-                            fmtFiles(nearbyTotal),
-                            nearbyTotalBytes,
-                            nearbyDoneBytes + moved,
-                            speed,
-                            "(${nearbyDone + 1}/$nearbyTotal) $current"
-                        )
-
-                    } else {
-
-                        updateTransfer(
-                            false,
-                            "1 ফাইল",
-                            update.totalBytes,
-                            moved,
-                            speed,
-                            names[fileId] ?: ""
-                        )
-                    }
-                }
-
-                PayloadTransferUpdate.Status.SUCCESS -> {
-
-                    startTimes.remove(fileId)
-
-                    if (sending) {
-
-                        val finished = nearbyQueue.firstOrNull()
-
-                        if (finished != null) {
-
-                            nearbyQueue.removeAt(0)
-                            items = items - finished
-
-                            nearbyDoneBytes += maxOf(
-                                finished.size,
-                                0L
-                            )
-
-                            addHistory(
-                                finished.name,
-                                finished.size,
-                                true
-                            )
-                        }
-
-                        nearbyDone++
-                        nearbyLastSpeed = speed
-                        sendingId = null
-
-                        sendNextNearby()
-
-                    } else {
-
-                        done += fileId
-                        saveIfReady(fileId)
-                    }
-                }
-
-                PayloadTransferUpdate.Status.FAILURE,
-                PayloadTransferUpdate.Status.CANCELED -> {
-
-                    startTimes.remove(fileId)
-
-                    if (sending) {
-                        sendFailed("পাঠানো ব্যর্থ")
-                    } else {
-                        show("গ্রহণ ব্যর্থ")
-                    }
-                }
-            }
-        }
-    }
-
-    // Nearby connection lifecycle
-
-    internal val connection = object : ConnectionLifecycleCallback() {
-
-        override fun onConnectionInitiated(
-            id: String,
-            info: ConnectionInfo
-        ) {
-
-            AlertDialog.Builder(this@MainActivity)
-                .setTitle("${info.endpointName} এর সাথে যুক্ত হবেন?")
-                .setMessage(
-                    "দুই ফোনে কোড মিলিয়ে নিন: ${info.authenticationDigits}"
-                )
-                .setCancelable(false)
-                .setPositiveButton("হ্যাঁ") { _, _ ->
-                    client.acceptConnection(id, payloads)
-                }
-                .setNegativeButton("না") { _, _ ->
-                    client.rejectConnection(id)
-                }
-                .show()
-        }
-
-        override fun onConnectionResult(
-            id: String,
-            result: ConnectionResolution
-        ) {
-
-            if (result.status.isSuccess) {
-
-                client.stopAdvertising()
-                client.stopDiscovery()
-
-                endpoint = id
-                onConnected()
-
-            } else {
-                show("সংযোগ হয়নি, আবার চেষ্টা করুন")
-            }
-        }
-
-        override fun onDisconnected(id: String) {
-
-            endpoint = null
-            sendingId = null
-
-            show("সংযোগ বিচ্ছিন্ন")
-        }
-    }
-
-    // Nearby discovery callback
-
-    internal val discovery = object : EndpointDiscoveryCallback() {
-
-        override fun onEndpointFound(
-            id: String,
-            info: DiscoveredEndpointInfo
-        ) {
-
-            client.stopDiscovery()
-
-            val options = ConnectionOptions.Builder()
-                .setConnectionType(ConnectionType.DISRUPTIVE)
-                .build()
-
-            client.requestConnection(
-                Build.MODEL,
-                id,
-                connection,
-                options
-            ).addOnFailureListener {
-                show("সমস্যা: ${it.message}")
-            }
-        }
-
-        override fun onEndpointLost(id: String) {
-        }
     }
 
     override fun onDestroy() {
