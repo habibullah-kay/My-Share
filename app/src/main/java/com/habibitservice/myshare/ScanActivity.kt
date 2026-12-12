@@ -4,7 +4,10 @@ package com.habibitservice.myshare
 import android.Manifest
 import android.app.Activity
 import android.content.pm.PackageManager
+import android.graphics.Color
 import android.graphics.ImageFormat
+import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
 import android.hardware.Camera
 import android.os.Bundle
 import android.os.Handler
@@ -19,11 +22,6 @@ import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.Toast
-import android.graphics.Color
-import android.graphics.Typeface
-import android.graphics.drawable.GradientDrawable
-import android.content.Context
-import android.view.View
 import com.google.zxing.BarcodeFormat
 import com.google.zxing.BinaryBitmap
 import com.google.zxing.DecodeHintType
@@ -70,26 +68,27 @@ class ScanActivity : Activity(), SurfaceHolder.Callback {
         label: String,
         color: String,
         action: () -> Unit
-    ): TextView = TextView(this).apply {
-        text = label
-        textSize = 16f
-        setTextColor(Color.WHITE)
-        setTypeface(typeface, Typeface.BOLD)
-        gravity = Gravity.CENTER
-        setPadding(d(18), d(12), d(18), d(12))
-        background = GradientDrawable().apply {
-            setColor(Color.parseColor(color))
-            cornerRadius = d(24).toFloat()
+    ): TextView =
+        TextView(this).apply {
+            text = label
+            textSize = 16f
+            setTextColor(Color.WHITE)
+            setTypeface(typeface, Typeface.BOLD)
+            gravity = Gravity.CENTER
+            setPadding(d(18), d(12), d(18), d(12))
+
+            background = GradientDrawable().apply {
+                setColor(Color.parseColor(color))
+                cornerRadius = d(24).toFloat()
+            }
+
+            setOnClickListener { action() }
         }
-        setOnClickListener { action() }
-    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
-        window.addFlags(
-            WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON
-        )
+        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         window.statusBarColor = Color.BLACK
         window.navigationBarColor = Color.BLACK
 
@@ -120,8 +119,9 @@ class ScanActivity : Activity(), SurfaceHolder.Callback {
 
         root.addView(
             title,
-            FrameLayout.LayoutParams(-1, -2, Gravity.TOP)
-                .apply { topMargin = d(48) }
+            FrameLayout.LayoutParams(-1, -2, Gravity.TOP).apply {
+                topMargin = d(48)
+            }
         )
 
         val hint = TextView(this).apply {
@@ -148,27 +148,38 @@ class ScanActivity : Activity(), SurfaceHolder.Callback {
 
         row.addView(
             flash,
-            LinearLayout.LayoutParams(-2, -2)
-                .apply { rightMargin = d(10) }
+            LinearLayout.LayoutParams(-2, -2).apply {
+                rightMargin = d(10)
+            }
         )
 
         row.addView(
             cancel,
-            LinearLayout.LayoutParams(-2, -2)
-                .apply { leftMargin = d(10) }
+            LinearLayout.LayoutParams(-2, -2).apply {
+                leftMargin = d(10)
+            }
         )
 
         val bottom = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER_HORIZONTAL
-            addView(hint, LinearLayout.LayoutParams(-1, -2))
-            addView(row, LinearLayout.LayoutParams(-2, -2))
+
+            addView(
+                hint,
+                LinearLayout.LayoutParams(-1, -2)
+            )
+
+            addView(
+                row,
+                LinearLayout.LayoutParams(-2, -2)
+            )
         }
 
         root.addView(
             bottom,
-            FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM)
-                .apply { bottomMargin = d(40) }
+            FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM).apply {
+                bottomMargin = d(40)
+            }
         )
 
         setContentView(root)
@@ -205,8 +216,9 @@ class ScanActivity : Activity(), SurfaceHolder.Callback {
     private fun tryStart() {
         if (finished || !surfaceReady || camera != null) return
 
-        if (checkSelfPermission(Manifest.permission.CAMERA)
-            != PackageManager.PERMISSION_GRANTED
+        if (
+            checkSelfPermission(Manifest.permission.CAMERA) !=
+            PackageManager.PERMISSION_GRANTED
         ) {
             if (!askedPermission) {
                 askedPermission = true
@@ -254,12 +266,11 @@ class ScanActivity : Activity(), SurfaceHolder.Callback {
                 Camera.CameraInfo.CAMERA_FACING_BACK
             ) return i
         }
+
         return 0
     }
 
-    private fun pickSize(
-        params: Camera.Parameters
-    ): Camera.Size {
+    private fun pickSize(params: Camera.Parameters): Camera.Size {
         val dm = resources.displayMetrics
         val longSide =
             max(dm.widthPixels, dm.heightPixels).toDouble()
@@ -267,6 +278,7 @@ class ScanActivity : Activity(), SurfaceHolder.Callback {
             min(dm.widthPixels, dm.heightPixels).toDouble()
 
         val target = longSide / shortSide
+
         var best: Camera.Size? = null
         var bestScore = Double.MAX_VALUE
 
@@ -334,6 +346,7 @@ class ScanActivity : Activity(), SurfaceHolder.Callback {
             cam.setPreviewCallback { data, _ ->
                 onFrame(data)
             }
+
             cam.startPreview()
 
             camera = cam
@@ -378,6 +391,7 @@ class ScanActivity : Activity(), SurfaceHolder.Callback {
         if (data == null || busy || finished) return
 
         val now = SystemClock.elapsedRealtime()
+
         if (now - lastDecode < 150) return
 
         lastDecode = now
@@ -391,7 +405,14 @@ class ScanActivity : Activity(), SurfaceHolder.Callback {
                 try {
                     if (w > 0 && h > 0 && data.size >= w * h) {
                         val source = PlanarYUVLuminanceSource(
-                            data, w, h, 0, 0, w, h, false
+                            data,
+                            w,
+                            h,
+                            0,
+                            0,
+                            w,
+                            h,
+                            false
                         )
 
                         val bitmap = BinaryBitmap(
@@ -442,8 +463,11 @@ class ScanActivity : Activity(), SurfaceHolder.Callback {
             torchOn = !torchOn
 
             params.flashMode =
-                if (torchOn) Camera.Parameters.FLASH_MODE_TORCH
-                else Camera.Parameters.FLASH_MODE_OFF
+                if (torchOn) {
+                    Camera.Parameters.FLASH_MODE_TORCH
+                } else {
+                    Camera.Parameters.FLASH_MODE_OFF
+                }
 
             cam.parameters = params
 
@@ -474,6 +498,7 @@ class ScanActivity : Activity(), SurfaceHolder.Callback {
 
     private fun succeed(text: String) {
         if (finished) return
+
         finished = true
         resultText = text
         finish()
@@ -481,6 +506,7 @@ class ScanActivity : Activity(), SurfaceHolder.Callback {
 
     private fun fail(message: String) {
         if (finished) return
+
         finished = true
         errorText = message
         finish()
@@ -500,12 +526,12 @@ class ScanActivity : Activity(), SurfaceHolder.Callback {
         val error = errorText
 
         if (isFinishing) {
-            Handler(Looper.getMainLooper()).post {
-                if (text != null) {
-                    ok?.invoke(text)
-                } else if (error != null) {
-                    bad?.invoke(error)
-                }
+            val handler = Handler(Looper.getMainLooper())
+
+            if (text != null) {
+                handler.post { ok?.invoke(text) }
+            } else if (error != null) {
+                handler.post { bad?.invoke(error) }
             }
         }
 
