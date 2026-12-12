@@ -13,12 +13,20 @@ android {
         minSdk = 24
         targetSdk = 35
 
-        versionCode = System.getenv("GITHUB_RUN_NUMBER")?.toInt() ?: 1
+        versionCode =
+            System.getenv("GITHUB_RUN_NUMBER")?.toInt() ?: 1
+
         versionName = "1.0.$versionCode"
     }
 
-    // Debug APK-এর জন্য Android-এর default debug keystore ব্যবহার হবে।
-    // ব্যক্তিগত keystore GitHub repository-তে রাখার প্রয়োজন নেই।
+    signingConfigs {
+        getByName("debug") {
+            storeFile = rootProject.file("myshare.jks")
+            storePassword = System.getenv("KEYSTORE_PASSWORD")
+            keyAlias = "myshare"
+            keyPassword = System.getenv("KEYSTORE_PASSWORD")
+        }
+    }
 
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
