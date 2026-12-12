@@ -1,0 +1,216 @@
+package com.habibitservice.myshare
+
+import android.content.Intent
+import android.net.wifi.p2p.WifiP2pDevice
+import android.net.wifi.p2p.WifiP2pManager
+import android.os.Build
+import android.widget.Toast
+import com.google.android.gms.nearby.connection.Payload
+import org.json.JSONObject
+import java.security.MessageDigest
+import java.security.SecureRandom
+import javax.crypto.Mac
+import javax.crypto.spec.SecretKeySpec
+
+internal fun randomText(len: Int): String {
+    val chars = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
+    val random = SecureRandom()
+    val sb = StringBuilder()
+
+    for (i in 0 until len) {
+        sb.append(chars[random.nextInt(chars.length)])
+    }
+
+    return sb.toString()
+}
+
+internal fun makeProof(secret: String, digits: String): String {
+    val mac = Mac.getInstance("HmacSHA256")
+    mac.init(SecretKeySpec(secret.toByteArray(), "HmacSHA256"))
+
+    val out = mac.doFinal(("myshare|" + digits).toByteArray())
+
+    return out.joinToString("") { "%02x".format(it) }
+}
+
+internal fun validMac(address: String): Boolean =
+    Regex("^([0-9a-fA-F]{2}:){5}[0-9a-fA-F]{2}$").matches(address) &&
+        address != "02:00:00:00:00:00"
+
+internal fun niceName(raw: String): String {
+    val parts = raw.split("|", limit = 3)
+
+    return if (parts.size == 3 && parts[0].startsWith("MS")) {
+        parts[2]
+    } else {
+        raw
+    }
+}
+
+internal fun idOf(raw: String): String =
+    raw.split("|").getOrNull(1) ?: ""
+
+internal fun MainActivity.clearPairing() {
+    pairId = ""
+    pairSecret = ""
+    pairName = ""
+    pairAddr = ""
+    pairConnecting = false
+    proofToSend = ""
+
+    qrId = ""
+    qrSecret = ""
+    expectedProof = ""
+    awaitingProof = false
+}
+
+internal fun MainActivity.buildQrText(): String {
+    val o = JSONObject()
+
+    o.put("app", "myshare")
+    o.put("v", 1)
+    o.put("i", qrId)
+
+    if (useDirect) {
+        o.put("m", "d")
+        o.put("n", if (ownP2pName.isNotBlank()) ownP2pName else deviceName())
+
+        if (validMac(ownP2pAddress)) {
+            o.put("a", ownP2pAddress)
+        }
+    } else {
+        o.put("m", "n")
+        o.put("n", deviceName())
+        o.put("s", qrSecret)
+    }
+
+    return o.toString()
+}
+
+internal fun MainActivity.refreshQr() {
+    val image = qrImage ?: return
+
+    if (role != 2 || qrId.isEmpty()) return
+
+    try {
+        image.setImageBitmap(QrTools.make(buildQrText(), 700))
+    } catch (e: Exception) {
+        show("QR বানানো যায়নি: ${e.message}")
+    }
+}
+
+@Suppress("DEPRECATION")
+internal fun MainActivity.deviceFrom(intent: Intent): WifiP2pDevice? =
+    if (Build.VERSION.SDK_INT >= 33) {
+        intent.getParcelableExtra(
+            WifiP2pManager.EXTRA_WIFI_P2P_DEVICE,
+            WifiP2pDevice::class.java
+        )
+    } else {
+        intent.getParcelableExtra<WifiP2pDevice>(
+            WifiP2pManager.EXTRA_WIFI_P2P_DEVICE
+        )
+    }
+
+internal fun MainActivity.rememberOwn(device: WifiP2pDevice?) {
+    if (device == null) return
+
+    ownP2pName = device.deviceName ?: ""
+    ownP2pAddress = device.deviceAddress ?: ""
+
+    refreshQr()
+}
+
+internal fun MainActivity.readOwnDevice() {
+    val manager = p2p ?: return
+    val currentChannel = channel ?: return
+
+    if (Build.VERSION.SDK_INT >= 29) {
+        try {
+            manager.requestDeviceInfo(currentChannel) { device ->
+                rememberOwn(device)
+            }
+        } catch (_: SecurityException) {
+        }
+    }
+}
+
+internal fun MainActivity.scanQr() {
+    QrTools.scan(
+        this,
+        { raw -> onQrScanned(raw) },
+        { message ->
+            Toast.makeText(this, message, Toast.LENGTH_LONG).show()
+        }
+    )
+}
+
+internal fun MainActivity.onQrScanned(raw: String) {
+    val o = try {
+        JSONObject(raw)
+    } catch (_: Exception) {
+        null
+    }
+
+    if (o == null || o.optString("app") != "myshare") {
+        Toast.makeText(
+            this,
+            "এটি My Share-এর QR কোড নয়",
+            Toast.LENGTH_LONG
+        ).show()
+        return
+    }
+
+    val direct = o.optString("m") == "d"
+
+    if (direct && !hasDirect) {
+        Toast.makeText(
+            this,
+            "এই ফোনে Wi-Fi Direct নেই। অন্য ফোনের সেটিংসে Nearby মোড দিয়ে আবার QR দেখান।",
+            Toast.LENGTH_LONG
+        ).show()
+        return
+    }
+
+    if (direct != useDirect) {
+        useDirect = direct
+        prefs.edit().putBoolean("direct", direct).apply()
+    }
+
+    pairId = o.optString("i")
+    pairSecret = o.optString("s")
+    pairName = o.optString("n")
+    pairAddr = o.optString("a")
+    pairConnecting = false
+
+    if (!(role == 1 && screen == "radar")) {
+        role = 3
+    }
+
+    withPermissions {
+        lastMessage = ""
+        showRadar()
+        discover()
+    }
+}
+
+internal fun MainActivity.handleAuth(id: String, text: String) {
+    if (role == 2 && awaitingProof &&
+        MessageDigest.isEqual(text.toByteArray(), expectedProof.toByteArray())
+    ) {
+        awaitingProof = false
+        client.sendPayload(id, Payload.fromBytes("AUTHOK".toByteArray()))
+        onConnected()
+    } else {
+        awaitingProof = false
+        client.disconnectFromEndpoint(id)
+        endpoint = null
+        show("QR কোড মেলেনি, সংযোগ বাতিল")
+    }
+}
+
+internal fun MainActivity.handleAuthOk() {
+    if (role != 2 && pairSecret.isNotEmpty()) {
+        onConnected()
+    }
+}
