@@ -142,8 +142,8 @@ internal fun MainActivity.loadPeers() {
 internal fun MainActivity.showPeers(devices: List<WifiP2pDevice>) {
     if (!searching) return
 
-    val box = peersBox ?: return
-    box.removeAllViews()
+    deviceItems = devices
+    deviceRefresh?.invoke()
 
     if (devices.isEmpty()) {
         show("ফোন খোঁজা হচ্ছে...")
@@ -169,22 +169,9 @@ internal fun MainActivity.showPeers(devices: List<WifiP2pDevice>) {
             return
         }
 
-        show("“$pairName” খোঁজা হচ্ছে… না পেলে নিচ থেকে বাছুন:")
+        show("“$pairName” খোঁজা হচ্ছে… না পেলে তালিকা থেকে বাছুন:")
     } else {
         show("ফোন বেছে নিন:")
-    }
-
-    for (device in devices) {
-        val name = (device.deviceName ?: "").ifBlank { device.deviceAddress }
-
-        val row = tv("📱  $name", 17f, "#14532D", true)
-        row.background = solid("#E8F5E9", 18)
-        row.setPadding(dp(18), dp(16), dp(18), dp(16))
-        row.setOnClickListener { connectTo(device) }
-
-        val params = lp(-1, -2)
-        params.topMargin = dp(10)
-        box.addView(row, params)
     }
 }
 
