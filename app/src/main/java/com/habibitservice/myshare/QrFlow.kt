@@ -189,7 +189,7 @@ internal fun MainActivity.onQrScanned(raw: String) {
 
     withPermissions {
         lastMessage = ""
-        showRadar()
+        showDevices()
         discover()
     }
 }
