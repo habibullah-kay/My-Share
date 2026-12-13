@@ -84,6 +84,17 @@
         android:textColor="@color/text_secondary"
         android:textSize="13sp" />
 
+    <Button
+        android:id="@+id/btnDevicesScanQr"
+        android:layout_width="match_parent"
+        android:layout_height="48dp"
+        android:layout_marginTop="14dp"
+        android:background="@drawable/bg_primary_button"
+        android:text="📷  Scan QR"
+        android:textAllCaps="false"
+        android:textColor="@color/white"
+        android:textSize="15sp" />
+
     <TextView
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
@@ -93,13 +104,17 @@
         android:textSize="15sp"
         android:textStyle="bold" />
 
-    <androidx.recyclerview.widget.RecyclerView
-        android:id="@+id/recyclerDevices"
+    <ListView
+        android:id="@+id/listDevices"
         android:layout_width="match_parent"
         android:layout_height="0dp"
         android:layout_marginTop="12dp"
         android:layout_weight="1"
         android:clipToPadding="false"
+        android:divider="@android:color/transparent"
+        android:dividerHeight="12dp"
+        android:listSelector="@android:color/transparent"
+        android:scrollbars="none"
         android:paddingBottom="12dp" />
 
     <LinearLayout
