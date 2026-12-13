@@ -92,97 +92,27 @@ class ScanActivity : Activity(), SurfaceHolder.Callback {
         window.statusBarColor = Color.BLACK
         window.navigationBarColor = Color.BLACK
 
-        root = FrameLayout(this).apply {
-            setBackgroundColor(Color.BLACK)
-        }
+        setContentView(R.layout.activity_scan)
 
-        surface = SurfaceView(this)
+        root = findViewById(R.id.scanRoot)
+        surface = findViewById(R.id.cameraPreview)
         surface.holder.addCallback(this)
 
         root.addView(
-            surface,
-            FrameLayout.LayoutParams(-1, -1)
-        )
-
-        root.addView(
             FrameOverlay(this),
+            1,
             FrameLayout.LayoutParams(-1, -1)
         )
 
-        val title = TextView(this).apply {
-            text = "Scan QR code"
-            textSize = 22f
-            setTextColor(Color.WHITE)
-            setTypeface(typeface, Typeface.BOLD)
-            gravity = Gravity.CENTER
-        }
-
-        root.addView(
-            title,
-            FrameLayout.LayoutParams(-1, -2, Gravity.TOP).apply {
-                topMargin = d(48)
-            }
-        )
-
-        val hint = TextView(this).apply {
-            text = "Point the camera at the QR code shown on the receiving phone"
-            textSize = 15f
-            setTextColor(Color.parseColor("#D9F7E0"))
-            gravity = Gravity.CENTER
-            setPadding(d(24), 0, d(24), d(14))
-        }
-
-        val flash = pill("Flash: OFF", "#455A64") {}
+        val flash = findViewById<TextView>(R.id.btnFlash)
         flash.setOnClickListener {
             toggleTorch(flash)
         }
 
-        val cancel = pill("Cancel", "#C62828") {
+        findViewById<TextView>(R.id.btnScanCancel).setOnClickListener {
             finished = true
             finish()
         }
-
-        val row = LinearLayout(this).apply {
-            gravity = Gravity.CENTER
-        }
-
-        row.addView(
-            flash,
-            LinearLayout.LayoutParams(-2, -2).apply {
-                rightMargin = d(10)
-            }
-        )
-
-        row.addView(
-            cancel,
-            LinearLayout.LayoutParams(-2, -2).apply {
-                leftMargin = d(10)
-            }
-        )
-
-        val bottom = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            gravity = Gravity.CENTER_HORIZONTAL
-
-            addView(
-                hint,
-                LinearLayout.LayoutParams(-1, -2)
-            )
-
-            addView(
-                row,
-                LinearLayout.LayoutParams(-2, -2)
-            )
-        }
-
-        root.addView(
-            bottom,
-            FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM).apply {
-                bottomMargin = d(40)
-            }
-        )
-
-        setContentView(root)
     }
 
     override fun onResume() {
