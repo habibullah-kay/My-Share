@@ -155,13 +155,17 @@
         android:textStyle="bold" />
 
     <!-- File list -->
-    <androidx.recyclerview.widget.RecyclerView
-        android:id="@+id/recyclerFiles"
+    <ListView
+        android:id="@+id/listFiles"
         android:layout_width="match_parent"
         android:layout_height="0dp"
         android:layout_marginTop="12dp"
         android:layout_weight="1"
         android:clipToPadding="false"
+        android:divider="@android:color/transparent"
+        android:dividerHeight="9dp"
+        android:listSelector="@android:color/transparent"
+        android:scrollbars="none"
         android:paddingBottom="12dp" />
 
     <!-- Empty state -->
