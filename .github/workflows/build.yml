@@ -1,4 +1,3 @@
-
 name: Build APK
 
 on: [push, workflow_dispatch]
@@ -19,7 +18,18 @@ jobs:
         with:
           gradle-version: '8.9'
 
-      - run: gradle assembleDebug
+      - name: Restore keystore (only if secret is set)
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+        run: |
+          if [ -n "$KEYSTORE_BASE64" ]; then
+            echo "$KEYSTORE_BASE64" | base64 -d > myshare.jks
+          fi
+
+      - name: Build
+        env:
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+        run: gradle assembleDebug
 
       - uses: actions/upload-artifact@v6
         with:
