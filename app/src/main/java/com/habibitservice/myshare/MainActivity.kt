@@ -9,6 +9,7 @@ import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.Color
 import android.net.Uri
+import android.net.wifi.p2p.WifiP2pDevice
 import android.net.wifi.p2p.WifiP2pManager
 import android.os.Build
 import android.os.Bundle
@@ -16,7 +17,7 @@ import android.util.LruCache
 import android.view.WindowManager
 import android.widget.FrameLayout
 import android.widget.ImageView
-import android.widget.LinearLayout
+import android.widget.ProgressBar
 import android.widget.TextView
 import android.widget.Toast
 import com.google.android.gms.nearby.Nearby
@@ -68,21 +69,24 @@ class MainActivity : Activity() {
     internal var homeTitle: TextView? = null
     internal var homeSub: TextView? = null
     internal var radarSub: TextView? = null
-    internal var peersBox: LinearLayout? = null
     internal var qrImage: ImageView? = null
 
     internal var tTitle: TextView? = null
+    internal var tStatus: TextView? = null
+    internal var tPercent: TextView? = null
+    internal var tProgress: ProgressBar? = null
     internal var tFiles: TextView? = null
     internal var tSize: TextView? = null
     internal var tSpeed: TextView? = null
-    internal var tDone: TextView? = null
-    internal var tLeft: TextView? = null
     internal var tName: TextView? = null
     internal var tNote: TextView? = null
-    internal var tBar: Bar? = null
 
     internal var selectReload: (() -> Unit)? = null
     internal var selectRefresh: (() -> Unit)? = null
+
+    // Wi-Fi Direct ডিভাইস তালিকা (Devices পর্দার জন্য)
+    internal var deviceItems: List<WifiP2pDevice> = emptyList()
+    internal var deviceRefresh: (() -> Unit)? = null
 
     internal var pending: (() -> Unit)? = null
 
@@ -208,8 +212,6 @@ class MainActivity : Activity() {
         super.onCreate(savedInstanceState)
 
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-        window.statusBarColor = Color.parseColor("#0A4B27")
-        window.navigationBarColor = Color.parseColor("#0A4B27")
 
         useDirect = hasDirect && prefs.getBoolean("direct", true)
 
@@ -218,17 +220,10 @@ class MainActivity : Activity() {
             cleanOldPartials()
         }.start()
 
-        val rootFrame = FrameLayout(this)
-        rootFrame.fitsSystemWindows = true
-        rootFrame.background = gradient("#1FA64F", "#0A4B27", 0)
+        setContentView(R.layout.activity_main)
 
-        host = FrameLayout(this)
-        overlay = FrameLayout(this)
-
-        rootFrame.addView(host, FrameLayout.LayoutParams(-1, -1))
-        rootFrame.addView(overlay, FrameLayout.LayoutParams(-1, -1))
-
-        setContentView(rootFrame)
+        host = findViewById(R.id.mainHost)
+        overlay = findViewById(R.id.mainOverlay)
 
         showHome()
 
@@ -272,7 +267,9 @@ class MainActivity : Activity() {
 
             "home" -> super.onBackPressed()
 
-            "radar" -> cancelAll()
+            "radar", "devices" -> cancelAll()
+
+            "about", "history" -> showSettings()
 
             "transfer" -> {
                 if (sendingNow || receivingNow || sendingId != null) {
@@ -349,7 +346,8 @@ class MainActivity : Activity() {
         nearbyDone = 0
         searching = false
 
-        peersBox?.removeAllViews()
+        deviceItems = emptyList()
+        deviceRefresh?.invoke()
 
         val manager = p2p
         val currentChannel = channel
@@ -401,6 +399,8 @@ class MainActivity : Activity() {
         if (!locationReady()) return
 
         fullReset()
+        searching = true
+        deviceRefresh?.invoke()
 
         if (useDirect) {
             show("প্রস্তুত হচ্ছে...")
@@ -432,7 +432,7 @@ class MainActivity : Activity() {
             withPermissions {
                 clearPairing()
                 lastMessage = ""
-                showRadar()
+                showDevices()
                 discover()
             }
         }
@@ -442,7 +442,8 @@ class MainActivity : Activity() {
 
         searching = false
         clearPairing()
-        peersBox?.removeAllViews()
+        deviceItems = emptyList()
+        deviceRefresh?.invoke()
 
         when {
 
