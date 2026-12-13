@@ -1,4 +1,3 @@
-
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
@@ -19,12 +18,21 @@ android {
         versionName = "1.0.$versionCode"
     }
 
+    val keystoreFile = rootProject.file("myshare.jks")
+    val keystorePassword: String? = System.getenv("KEYSTORE_PASSWORD")
+    val useCustomKey =
+        keystoreFile.exists() &&
+            keystoreFile.length() > 0 &&
+            !keystorePassword.isNullOrEmpty()
+
     signingConfigs {
-        getByName("debug") {
-            storeFile = rootProject.file("myshare.jks")
-            storePassword = System.getenv("KEYSTORE_PASSWORD")
-            keyAlias = "myshare"
-            keyPassword = System.getenv("KEYSTORE_PASSWORD")
+        if (useCustomKey) {
+            getByName("debug") {
+                storeFile = keystoreFile
+                storePassword = keystorePassword
+                keyAlias = "myshare"
+                keyPassword = keystorePassword
+            }
         }
     }
 
