@@ -44,7 +44,7 @@
     <application
         android:icon="@drawable/ic_launcher"
         android:label="MyShare"
-        android:theme="@android:style/Theme.DeviceDefault.Light.NoActionBar">
+        android:theme="@style/AppTheme">
 
         <activity
             android:name=".MainActivity"
