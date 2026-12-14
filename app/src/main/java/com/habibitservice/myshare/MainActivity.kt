@@ -253,6 +253,15 @@ class MainActivity : Activity() {
 
             receiverRegistered = true
         }
+
+        handleShareIntent(intent)
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+
+        setIntent(intent)
+        handleShareIntent(intent)
     }
 
     override fun onResume() {
