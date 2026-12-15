@@ -14,10 +14,12 @@ import android.net.wifi.p2p.WifiP2pManager
 import android.os.Build
 import android.os.Bundle
 import android.util.LruCache
+import android.view.View
 import android.view.WindowManager
 import android.widget.FrameLayout
+import android.widget.LinearLayout
 import android.widget.ImageView
-import android.widget.ProgressBar
+import android.widget.Button
 import android.widget.TextView
 import android.widget.Toast
 import com.google.android.gms.nearby.Nearby
@@ -29,6 +31,9 @@ import java.io.DataOutputStream
 import java.io.File
 import java.net.ServerSocket
 import java.net.Socket
+import java.nio.channels.ServerSocketChannel
+import java.nio.channels.SocketChannel
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
 
@@ -49,20 +54,35 @@ class MainActivity : Activity() {
         packageManager.hasSystemFeature(PackageManager.FEATURE_WIFI_DIRECT)
     }
 
+    // Automatic transport: Wi-Fi Direct is tried first (fast
+    // path); if it cannot start or finds nobody, the same flow
+    // falls back to Nearby Connections on its own. There is no
+    // user-facing mode choice.
     internal var useDirect = true
+    internal var autoFallbackUsed = false
+    internal var autoAttempt = 0
 
     internal lateinit var host: FrameLayout
     internal lateinit var overlay: FrameLayout
 
     internal var screen = ""
 
-    // 0 = কিছু না, 1 = পাঠাচ্ছি, 2 = নিচ্ছি, 3 = শুধু সংযোগ
+    // History can be opened from home or settings; back returns
+    // to wherever it was opened from.
+    internal var historyFromHome = false
+
+    // 0 = idle, 1 = sending, 2 = receiving, 3 = connected only
     internal var role = 0
 
     @Volatile
     internal var lastMessage = ""
 
-    internal val thumbs = LruCache<String, Bitmap>(120)
+    // Thumbnail cache capped by bytes (24 MB), not entry count,
+    // so grid-sized bitmaps cannot grow it without bound.
+    internal val thumbs = object : LruCache<String, Bitmap>(24 * 1024) {
+        override fun sizeOf(key: String, value: Bitmap): Int =
+            value.byteCount / 1024
+    }
     internal val pool = Executors.newFixedThreadPool(4)
 
     // Screen references
@@ -71,24 +91,48 @@ class MainActivity : Activity() {
     internal var radarSub: TextView? = null
     internal var qrImage: ImageView? = null
 
+    // Radar search visual (receive + send device search) and
+    // the phones found on it, by display name.
+    internal var radarView: RadarView? = null
+    internal val foundPeerNames = mutableListOf<String>()
+
     internal var tTitle: TextView? = null
     internal var tStatus: TextView? = null
-    internal var tPercent: TextView? = null
-    internal var tProgress: ProgressBar? = null
-    internal var tFiles: TextView? = null
-    internal var tSize: TextView? = null
-    internal var tSpeed: TextView? = null
-    internal var tName: TextView? = null
+    internal var tCurrentPercent: TextView? = null
+    internal var tOverallPercent: TextView? = null
+    internal var tGaugeCurrent: HalfCircleGauge? = null
+    internal var tGaugeOverall: HalfCircleGauge? = null
+    internal var tCurrentSpeed: TextView? = null
+    internal var tCurrentEta: TextView? = null
+    internal var tCurrentSize: TextView? = null
+    internal var tOverallSpeed: TextView? = null
+    internal var tOverallEta: TextView? = null
+    internal var tOverallSize: TextView? = null
+    internal var tQueueList: LinearLayout? = null
+    internal var renderedQueueVersion: Int = -1
+    internal val queueRowViews = mutableMapOf<Int, View>()
     internal var tNote: TextView? = null
+    internal var tPause: Button? = null
 
     internal var selectReload: (() -> Unit)? = null
     internal var selectRefresh: (() -> Unit)? = null
 
-    // Wi-Fi Direct ডিভাইস তালিকা (Devices পর্দার জন্য)
+    // Returns true when the select screen handled Back itself
+    // (closing an open folder instead of leaving the screen).
+    internal var selectBack: (() -> Boolean)? = null
+
+    // Wi-Fi Direct device list (for the Devices screen)
     internal var deviceItems: List<WifiP2pDevice> = emptyList()
     internal var deviceRefresh: (() -> Unit)? = null
 
     internal var pending: (() -> Unit)? = null
+
+    // Direct system panel/dialog: the flow to continue after
+    // the user fixes the switch/permission, what was opened,
+    // and a guard against opening it twice or looping it.
+    internal var pendingNeedAction: (() -> Unit)? = null
+    internal var pendingNeedKind: NeedKind? = null
+    internal var needAwaitingReturn = false
 
     internal val picked = LinkedHashMap<String, Item>()
 
@@ -127,12 +171,20 @@ class MainActivity : Activity() {
     internal var endpoint: String? = null
     internal var sendingId: Long? = null
     internal var nearbyQueue = mutableListOf<Item>()
+    internal var nearbyQueueIndices = mutableListOf<Int>()
+    internal var nearbyRemovingCurrentIndex: Int = -1
+    internal var nearbyManifestSent: Boolean = false
+    internal val nearbyIncomingIndices = mutableMapOf<Long, Int>()
     internal var nearbyTotal = 0
     internal var nearbyDone = 0
     internal var nearbyTotalBytes = 0L
     internal var nearbyDoneBytes = 0L
     internal var nearbyLastSpeed = 0.0
 
+    internal var nearbyReceiveTotalFiles = 0
+    internal var nearbyReceiveTotalBytes = 0L
+    internal var nearbyReceiveCompletedFiles = 0
+    internal var nearbyReceiveCompletedBytes = 0L
     internal val names = mutableMapOf<Long, String>()
     internal val incoming = mutableMapOf<Long, Payload>()
     internal val done = mutableSetOf<Long>()
@@ -170,9 +222,65 @@ class MainActivity : Activity() {
     internal var ackOk = false
 
     @Volatile
+    internal var ackCode = 0
+
+    @Volatile
     internal var offsetValue = 0L
 
     internal val sendLock = Any()
+
+    // Parallel Direct data channels (extra sockets beside the control
+    // socket) and peer protocol version from the hello handshake.
+    @Volatile
+    internal var dataChannels: List<SocketChannel> = emptyList()
+
+    internal val dataChannelMap = ConcurrentHashMap<Int, SocketChannel>()
+
+    @Volatile
+    internal var serverChannel: ServerSocketChannel? = null
+
+    @Volatile
+    internal var peerVersion = 1
+
+    @Volatile
+    internal var helloLatch: CountDownLatch? = null
+
+    @Volatile
+    internal var rangesLatch: CountDownLatch? = null
+
+    @Volatile
+    internal var rangesValue: LongArray = LongArray(0)
+
+    @Volatile
+    internal var deltaBlockSize = 0
+
+    @Volatile
+    internal var deltaBlockHashes: List<ByteArray> = emptyList()
+
+    // Pause / cancel / reconnect bookkeeping
+    @Volatile
+    internal var intentionalStop = false
+
+    @Volatile
+    internal var nearbyPaused = false
+
+    internal var batteryWarningShown = false
+    internal var notifAsked = false
+    internal var lastDirectDevice: WifiP2pDevice? = null
+    internal var directRetryQueue: List<Item> = emptyList()
+    internal var directRetryAttempts = 0
+    internal var directQueueTotalFiles = 0
+    internal var directQueueTotalBytes = 0L
+    internal var directQueueCompletedFiles = 0
+    internal var directQueueCompletedBytes = 0L
+    internal var directQueueIndices: List<Int> = emptyList()
+    internal var directRetryIndices: List<Int> = emptyList()
+    @Volatile internal var directCurrentQueueIndex: Int = -1
+    @Volatile internal var directCancelCurrentIndex: Int = -1
+    internal var directActiveList: List<Item> = emptyList()
+    internal var directActiveIndices: List<Int> = emptyList()
+    internal var nearbyRetryAttempts = 0
+    internal var lastNearbyName = ""
 
     internal val p2pReceiver = object : BroadcastReceiver() {
 
@@ -189,7 +297,7 @@ class MainActivity : Activity() {
                     )
 
                     if (state != WifiP2pManager.WIFI_P2P_STATE_ENABLED) {
-                        show("Wi-Fi চালু করুন")
+                        maybeShowWifiPanel()
                     }
                 }
 
@@ -213,7 +321,10 @@ class MainActivity : Activity() {
 
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
 
-        useDirect = hasDirect && prefs.getBoolean("direct", true)
+        // Transport is automatic now; drop the old stored mode
+        // choice so existing installs migrate cleanly.
+        prefs.edit().remove("direct").apply()
+        useDirect = hasDirect
 
         Thread {
             File(cacheDir, "outbox").deleteRecursively()
@@ -225,7 +336,36 @@ class MainActivity : Activity() {
         host = findViewById(R.id.mainHost)
         overlay = findViewById(R.id.mainOverlay)
 
+        // Predictive back (Android 13+): route to the same logic
+        // as the legacy onBackPressed override.
+        if (Build.VERSION.SDK_INT >= 33) {
+            onBackInvokedDispatcher.registerOnBackInvokedCallback(
+                android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT
+            ) { handleBack() }
+        }
+
         showHome()
+        registerTransferControls()
+
+        // Quiet update check, at most once a day; silent when
+        // offline or no release exists yet.
+        host.postDelayed({
+            if (screen == "home" && !TransferSession.active) {
+                checkForUpdates(manual = false)
+            }
+        }, 1500)
+
+        // If a transfer is still running (activity was destroyed and
+        // recreated, or reopened from the notification), rebind the UI
+        // to the live session instead of starting from home.
+        if (TransferSession.active) {
+            if (role == 0) role = if (TransferSession.sending) 1 else 2
+            beginTransfer(TransferSession.sending)
+            refreshTransferUi(TransferSession.sending, force = true)
+            if (TransferSession.message.isNotEmpty()) {
+                show(TransferSession.message)
+            }
+        }
 
         if (hasDirect) {
 
@@ -266,19 +406,31 @@ class MainActivity : Activity() {
 
     override fun onResume() {
         super.onResume()
+        onNeedReturn()
         selectReload?.invoke()
     }
 
     @Suppress("OVERRIDE_DEPRECATION")
     override fun onBackPressed() {
+        handleBack()
+    }
+
+    private fun handleBack() {
 
         when (screen) {
 
-            "home" -> super.onBackPressed()
+            "home" -> finish()
 
             "radar", "devices" -> cancelAll()
 
-            "about", "history" -> showSettings()
+            "about" -> showSettings()
+
+            "history" ->
+                if (historyFromHome) showHome() else showSettings()
+
+            "select" -> {
+                if (selectBack?.invoke() != true) showHome()
+            }
 
             "transfer" -> {
                 if (sendingNow || receivingNow || sendingId != null) {
@@ -306,6 +458,12 @@ class MainActivity : Activity() {
             grantResults
         )
 
+        if (requestCode == 4) {
+            // Notification permission: denied only hides the progress
+            // notification; the transfer and service still run.
+            return
+        }
+
         if (requestCode == 3) {
 
             if (grantResults.any {
@@ -316,7 +474,7 @@ class MainActivity : Activity() {
             } else {
                 Toast.makeText(
                     this,
-                    "ফাইল দেখার অনুমতি Allow করুন",
+                    "Please allow file access permission",
                     Toast.LENGTH_LONG
                 ).show()
             }
@@ -324,7 +482,11 @@ class MainActivity : Activity() {
             return
         }
 
-        if (
+        if (needAwaitingReturn) {
+            // Continue the started flow if allowed now; a plain
+            // message once if still denied (no looping).
+            onNeedReturn()
+        } else if (
             grantResults.isNotEmpty() &&
             grantResults.all {
                 it == PackageManager.PERMISSION_GRANTED
@@ -332,7 +494,11 @@ class MainActivity : Activity() {
         ) {
             pending?.invoke()
         } else {
-            show("সব পারমিশন Allow করুন")
+            Toast.makeText(
+                this,
+                "Permission is still off. Allow it, then try again.",
+                Toast.LENGTH_LONG
+            ).show()
         }
 
         pending = null
@@ -345,6 +511,18 @@ class MainActivity : Activity() {
 
     internal fun fullReset() {
 
+        autoAttempt++
+        intentionalStop = true
+        directRetryQueue = emptyList()
+        directRetryAttempts = 0
+        nearbyRetryAttempts = 0
+        nearbyPaused = false
+        if (TransferSession.active) {
+            TransferSession.finish(false)
+            TransferService.stop(this)
+        }
+        TransferSession.reset()
+
         client.stopAdvertising()
         client.stopDiscovery()
         client.stopAllEndpoints()
@@ -352,8 +530,31 @@ class MainActivity : Activity() {
         endpoint = null
         sendingId = null
         nearbyQueue.clear()
+        nearbyQueueIndices.clear()
+        nearbyRemovingCurrentIndex = -1
+        nearbyManifestSent = false
+        nearbyIncomingIndices.clear()
         nearbyDone = 0
+        nearbyTotal = 0
+        nearbyTotalBytes = 0L
+        nearbyDoneBytes = 0L
+        nearbyReceiveTotalFiles = 0
+        nearbyReceiveTotalBytes = 0L
+        nearbyReceiveCompletedFiles = 0
+        nearbyReceiveCompletedBytes = 0L
+        directQueueTotalFiles = 0
+        directQueueTotalBytes = 0L
+        directQueueCompletedFiles = 0
+        directQueueCompletedBytes = 0L
+        directQueueIndices = emptyList()
+        directRetryIndices = emptyList()
+        directCurrentQueueIndex = -1
+        directCancelCurrentIndex = -1
+        directActiveList = emptyList()
+        directActiveIndices = emptyList()
         searching = false
+        foundPeerNames.clear()
+        refreshRadarPeers()
 
         deviceItems = emptyList()
         deviceRefresh?.invoke()
@@ -379,10 +580,14 @@ class MainActivity : Activity() {
 
     internal fun receive() {
 
-        if (!locationReady()) return
+        if (!locationReady()) {
+            openNeedSystemUi(NeedKind.LOCATION_SERVICES) { receive() }
+            return
+        }
 
         role = 2
         fullReset()
+        intentionalStop = false
         lastMessage = ""
 
         qrId = randomText(6)
@@ -394,28 +599,122 @@ class MainActivity : Activity() {
 
         if (useDirect) {
             readOwnDevice()
-            show("প্রস্তুত হচ্ছে...")
+            show("Preparing...")
+            val attempt = autoAttempt
             host.postDelayed({
-                if (role == 2) directWait()
+                if (role == 2 && attempt == autoAttempt) directWait()
             }, 800)
+            scheduleAutoFallback(receiving = true)
         } else {
             nearbyReceive()
         }
     }
 
+    /**
+     * Automatic transport fallback: Wi-Fi Direct gets a head
+     * start; if nobody connects/found in time, switch this same
+     * flow to Nearby Connections without asking the user. The
+     * other phone runs the same logic, so both sides converge
+     * on Nearby even if they started at different moments.
+     */
+    internal fun scheduleAutoFallback(receiving: Boolean) {
+        if (autoFallbackUsed || !hasDirect) return
+        val attempt = autoAttempt
+        val delay = if (receiving) 15000L else 12000L
+        host.postDelayed({
+            if (attempt != autoAttempt || autoFallbackUsed) return@postDelayed
+            if (intentionalStop || isReady()) return@postDelayed
+            if (receiving) {
+                if (role != 2 || screen != "radar") return@postDelayed
+            } else {
+                if ((role != 1 && role != 3) || !searching) {
+                    return@postDelayed
+                }
+                // Peers already listed: let the user choose.
+                if (deviceItems.isNotEmpty() || pairConnecting) {
+                    return@postDelayed
+                }
+            }
+            switchToNearby(receiving)
+        }, delay)
+    }
+
+    internal fun switchToNearby(receiving: Boolean) {
+        if (autoFallbackUsed) return
+        autoFallbackUsed = true
+        useDirect = false
+        searching = !receiving
+
+        val manager = p2p
+        val currentChannel = channel
+        if (manager != null && currentChannel != null) {
+            try {
+                manager.stopPeerDiscovery(currentChannel, null)
+            } catch (_: Exception) {
+            }
+        }
+
+        updateRadarModeChip()
+        show(
+            if (receiving) {
+                "Still waiting… trying another way to connect."
+            } else {
+                "Still searching… trying another way to connect."
+            }
+        )
+
+        // Bluetooth is only needed now that Nearby is being
+        // tried, so its panel opens at this point, not before.
+        if (!bluetoothOn()) {
+            openNeedSystemUi(NeedKind.BLUETOOTH) {
+                if (receiving) {
+                    if (role == 2) nearbyReceive()
+                } else {
+                    nearbyDiscover()
+                }
+            }
+        } else if (receiving) {
+            nearbyReceive()
+        } else {
+            nearbyDiscover()
+        }
+    }
+
+    internal fun updateRadarModeChip() {
+        if (screen != "radar") return
+        host.findViewById<android.widget.TextView>(R.id.radarMode)
+            ?.text = if (useDirect) "Wi-Fi Direct" else "Nearby"
+    }
+
+    /** Fresh user action: restart automatic transport choice. */
+    internal fun beginAutoTransport() {
+        autoFallbackUsed = false
+        useDirect = hasDirect
+    }
+
     internal fun discover() {
 
-        if (!locationReady()) return
+        if (!locationReady()) {
+            openNeedSystemUi(NeedKind.LOCATION_SERVICES) { discover() }
+            return
+        }
 
         fullReset()
+        intentionalStop = false
         searching = true
         deviceRefresh?.invoke()
 
         if (useDirect) {
-            show("প্রস্তুত হচ্ছে...")
+            show("Preparing...")
+            val attempt = autoAttempt
             host.postDelayed({
-                if (role == 1 || role == 3) directSearch()
+                if ((role == 1 || role == 3) &&
+                    attempt == autoAttempt
+                ) {
+                    directSearch()
+                }
             }, 800)
+            scheduleAutoFallback(receiving = false)
         } else {
             nearbyDiscover()
         }
@@ -426,7 +725,7 @@ class MainActivity : Activity() {
         if (picked.isEmpty()) {
             Toast.makeText(
                 this,
-                "আগে কিছু বাছাই করুন",
+                "Select something first",
                 Toast.LENGTH_SHORT
             ).show()
             return
@@ -434,6 +733,10 @@ class MainActivity : Activity() {
 
         items = picked.values.toList()
         role = 1
+        intentionalStop = false
+        directRetryAttempts = 0
+        nearbyRetryAttempts = 0
+        if (!isReady()) beginAutoTransport()
 
         if (isReady()) {
             sendFile()
@@ -449,6 +752,7 @@ class MainActivity : Activity() {
 
     internal fun onConnected() {
 
+        autoAttempt++
         searching = false
         clearPairing()
         deviceItems = emptyList()
@@ -456,19 +760,26 @@ class MainActivity : Activity() {
 
         when {
 
+            role == 1 && directRetryQueue.isNotEmpty() -> {
+                val queue = directRetryQueue
+                directRetryQueue = emptyList()
+                show("Reconnected. Continuing where it stopped…")
+                sendDirect(queue, continuing = true)
+            }
+
             role == 1 && items.isNotEmpty() -> {
                 sendFile()
             }
 
             role == 2 -> {
                 beginTransfer(false)
-                show("সংযোগ হয়েছে ✅ প্রেরকের ফাইলের অপেক্ষা করছি...")
+                show("Connected ✅ Waiting for the sender's files...")
             }
 
             else -> {
                 lastMessage = ""
                 showHome()
-                show("সংযোগ হয়েছে ✅ এবার Send চাপুন")
+                show("Connected ✅ Now tap Send")
             }
         }
     }
@@ -483,6 +794,18 @@ class MainActivity : Activity() {
     ) {
 
         super.onActivityResult(requestCode, resultCode, data)
+
+        if (requestCode == SAVE_LOCATION_REQUEST) {
+            if (resultCode == RESULT_OK) onSaveLocationPicked(data)
+            return
+        }
+
+        if (requestCode == NEED_SYSTEM_UI_REQUEST) {
+            // Back from a Wi-Fi/Bluetooth/Location system panel
+            // or Settings page: continue if it is fixed now.
+            onNeedReturn()
+            return
+        }
 
         if (requestCode != 2 || resultCode != RESULT_OK) return
 
@@ -515,6 +838,15 @@ class MainActivity : Activity() {
     }
 
     override fun onDestroy() {
+
+        // A live transfer outlives the activity: the foreground service
+        // keeps the process up and TransferSession keeps the state, so
+        // do not tear down sockets/endpoints here. The UI rebinds on
+        // recreate. Only a deliberate cancel/reset stops the engine.
+        if (TransferSession.active) {
+            super.onDestroy()
+            return
+        }
 
         try {
             client.stopAllEndpoints()

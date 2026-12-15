@@ -17,22 +17,13 @@
             android:gravity="center_vertical"
             android:orientation="horizontal">
 
-            <ImageButton
-                android:id="@+id/btnSettingsBack"
-                android:layout_width="44dp"
-                android:layout_height="44dp"
-                android:background="@drawable/bg_icon_container"
-                android:contentDescription="Back"
-                android:src="@android:drawable/ic_media_previous"
-                android:tint="@color/primary" />
 
             <TextView
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:layout_marginStart="12dp"
                 android:text="Settings"
                 android:textColor="@color/text_primary"
-                android:textSize="22sp"
+                android:textSize="24sp"
                 android:textStyle="bold" />
 
         </LinearLayout>
@@ -42,8 +33,10 @@
             android:layout_height="wrap_content"
             android:layout_marginTop="26dp"
             android:text="General"
+            android:textAllCaps="true"
+            android:letterSpacing="0.08"
             android:textColor="@color/primary_dark"
-            android:textSize="15sp"
+            android:textSize="13sp"
             android:textStyle="bold" />
 
         <LinearLayout
@@ -56,11 +49,12 @@
             android:focusable="true"
             android:gravity="center_vertical"
             android:orientation="horizontal"
-            android:padding="16dp">
+            android:elevation="1dp"
+            android:padding="18dp">
 
             <TextView
-                android:layout_width="40dp"
-                android:layout_height="40dp"
+                android:layout_width="44dp"
+                android:layout_height="44dp"
                 android:background="@drawable/bg_icon_container"
                 android:gravity="center"
                 android:text="📁"
@@ -96,22 +90,13 @@
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:text="›"
-                android:textColor="@color/text_secondary"
+                android:textColor="@color/text_muted"
                 android:textSize="25sp" />
 
         </LinearLayout>
 
-        <TextView
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="24dp"
-            android:text="Transfer"
-            android:textColor="@color/primary_dark"
-            android:textSize="15sp"
-            android:textStyle="bold" />
-
         <LinearLayout
-            android:id="@+id/settingMode"
+            android:id="@+id/settingCheckUpdate"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="12dp"
@@ -120,14 +105,15 @@
             android:focusable="true"
             android:gravity="center_vertical"
             android:orientation="horizontal"
-            android:padding="16dp">
+            android:elevation="1dp"
+            android:padding="18dp">
 
             <TextView
-                android:layout_width="40dp"
-                android:layout_height="40dp"
+                android:layout_width="44dp"
+                android:layout_height="44dp"
                 android:background="@drawable/bg_icon_container"
                 android:gravity="center"
-                android:text="⚡"
+                android:text="🔄"
                 android:textSize="21sp" />
 
             <LinearLayout
@@ -140,17 +126,17 @@
                 <TextView
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:text="Transfer mode"
+                    android:text="Check for updates"
                     android:textColor="@color/text_primary"
                     android:textSize="15sp"
                     android:textStyle="bold" />
 
                 <TextView
-                    android:id="@+id/txtModeValue"
+                    android:id="@+id/txtUpdateVersion"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:layout_marginTop="4dp"
-                    android:text="Wi-Fi Direct"
+                    android:text="My Share"
                     android:textColor="@color/text_secondary"
                     android:textSize="12sp" />
 
@@ -160,7 +146,7 @@
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:text="›"
-                android:textColor="@color/text_secondary"
+                android:textColor="@color/text_muted"
                 android:textSize="25sp" />
 
         </LinearLayout>
@@ -175,11 +161,12 @@
             android:focusable="true"
             android:gravity="center_vertical"
             android:orientation="horizontal"
-            android:padding="16dp">
+            android:elevation="1dp"
+            android:padding="18dp">
 
             <TextView
-                android:layout_width="40dp"
-                android:layout_height="40dp"
+                android:layout_width="44dp"
+                android:layout_height="44dp"
                 android:background="@drawable/bg_icon_container"
                 android:gravity="center"
                 android:text="🕘"
@@ -206,7 +193,7 @@
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:text="›"
-                android:textColor="@color/text_secondary"
+                android:textColor="@color/text_muted"
                 android:textSize="25sp" />
 
         </LinearLayout>
@@ -221,11 +208,12 @@
             android:focusable="true"
             android:gravity="center_vertical"
             android:orientation="horizontal"
-            android:padding="16dp">
+            android:elevation="1dp"
+            android:padding="18dp">
 
             <TextView
-                android:layout_width="40dp"
-                android:layout_height="40dp"
+                android:layout_width="44dp"
+                android:layout_height="44dp"
                 android:background="@drawable/bg_icon_container"
                 android:gravity="center"
                 android:text="🧹"
@@ -260,7 +248,7 @@
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:text="›"
-                android:textColor="@color/text_secondary"
+                android:textColor="@color/text_muted"
                 android:textSize="25sp" />
 
         </LinearLayout>
@@ -270,8 +258,10 @@
             android:layout_height="wrap_content"
             android:layout_marginTop="24dp"
             android:text="About"
+            android:textAllCaps="true"
+            android:letterSpacing="0.08"
             android:textColor="@color/primary_dark"
-            android:textSize="15sp"
+            android:textSize="13sp"
             android:textStyle="bold" />
 
         <LinearLayout
@@ -284,11 +274,12 @@
             android:focusable="true"
             android:gravity="center_vertical"
             android:orientation="horizontal"
-            android:padding="16dp">
+            android:elevation="1dp"
+            android:padding="18dp">
 
             <TextView
-                android:layout_width="40dp"
-                android:layout_height="40dp"
+                android:layout_width="44dp"
+                android:layout_height="44dp"
                 android:background="@drawable/bg_icon_container"
                 android:gravity="center"
                 android:text="ℹ️"
@@ -308,7 +299,63 @@
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:text="›"
-                android:textColor="@color/text_secondary"
+                android:textColor="@color/text_muted"
+                android:textSize="25sp" />
+
+        </LinearLayout>
+
+
+        <LinearLayout
+            android:id="@+id/settingCrashLog"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="12dp"
+            android:background="@drawable/bg_card"
+            android:clickable="true"
+            android:focusable="true"
+            android:gravity="center_vertical"
+            android:orientation="horizontal"
+            android:elevation="1dp"
+            android:padding="18dp">
+
+            <TextView
+                android:layout_width="44dp"
+                android:layout_height="44dp"
+                android:background="@drawable/bg_icon_container"
+                android:gravity="center"
+                android:text="🧾"
+                android:textSize="21sp" />
+
+            <LinearLayout
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="12dp"
+                android:layout_weight="1"
+                android:orientation="vertical">
+
+                <TextView
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:text="Crash log"
+                    android:textColor="@color/text_primary"
+                    android:textSize="15sp"
+                    android:textStyle="bold" />
+
+                <TextView
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="4dp"
+                    android:text="Saved on this phone only"
+                    android:textColor="@color/text_secondary"
+                    android:textSize="12sp" />
+
+            </LinearLayout>
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="›"
+                android:textColor="@color/text_muted"
                 android:textSize="25sp" />
 
         </LinearLayout>
@@ -319,7 +366,7 @@
             android:layout_marginTop="30dp"
             android:gravity="center"
             android:text="My Share"
-            android:textColor="@color/text_secondary"
+            android:textColor="@color/text_muted"
             android:textSize="13sp" />
 
     </LinearLayout>

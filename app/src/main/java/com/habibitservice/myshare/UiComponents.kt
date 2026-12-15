@@ -5,11 +5,15 @@ import android.animation.ValueAnimator
 import android.content.Context
 import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.DashPathEffect
+import android.graphics.LinearGradient
 import android.graphics.Paint
-import android.graphics.SweepGradient
+import android.graphics.Path
+import android.graphics.RectF
+import android.graphics.Shader
 import android.net.Uri
+import android.util.AttributeSet
 import android.view.View
-import android.view.animation.LinearInterpolator
 import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.TextView
@@ -28,10 +32,33 @@ internal class Entry(
     val subtitle: String,
     val kind: Int,
     val mediaId: Long = -1L,
-    val pkg: String? = null
+    val pkg: String? = null,
+    val durationMs: Long = 0L,
+    val folderKey: String = "",
+    val folderName: String = "",
+    val title: String = "",
+    val albumId: Long = -1L
 )
 
-internal class Square(context: Context) : FrameLayout(context) {
+// One folder in the Folders view: its entries (newest first),
+// a cover entry for the thumbnail, and the combined size.
+internal class FolderInfo(
+    val key: String,
+    val name: String,
+    val pathLabel: String,
+    val entries: List<Entry>,
+    val cover: Entry?,
+    val totalSize: Long
+)
+
+// Inflated from item_file_grid.xml, so the (Context, AttributeSet)
+// constructor must exist or LayoutInflater crashes on the first
+// grid cell (this was the Send-tap crash).
+internal class Square @JvmOverloads constructor(
+    context: Context,
+    attrs: AttributeSet? = null,
+    defStyleAttr: Int = 0
+) : FrameLayout(context, attrs, defStyleAttr) {
     override fun onMeasure(
         widthMeasureSpec: Int,
         heightMeasureSpec: Int
@@ -49,106 +76,45 @@ internal class Cell(
     val badge: TextView
 )
 
-internal class Bar(context: Context) : View(context) {
+/**
+ * Half-circle (semicircle) progress gauge carrying the app-icon
+ * motif, per the confirmed mockup: a light coral track, a dotted
+ * orbit trail along the remaining arc, a coral gradient progress
+ * arc, and a small coral badge with a white paper plane riding at
+ * the tip of the arc, rotated along its direction.
+ * Percent/status text is overlaid by the layout.
+ */
+class HalfCircleGauge @JvmOverloads constructor(
+    context: Context,
+    attrs: AttributeSet? = null
+) : View(context, attrs) {
 
-    var value = 0f
+    var percent: Int = 0
         set(v) {
-            field = v.coerceIn(0f, 1f)
-            invalidate()
+            val clamped = v.coerceIn(0, 100)
+            if (field == clamped) return
+            field = clamped
+            animateTo(clamped.toFloat())
         }
 
-    private val track = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.parseColor("#CFE8D5")
-    }
-
-    private val fill = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.parseColor("#22C55E")
-    }
-
-    override fun onDraw(c: Canvas) {
-        val h = height.toFloat()
-        val r = h / 2f
-
-        c.drawRoundRect(
-            0f, 0f,
-            width.toFloat(), h,
-            r, r, track
-        )
-
-        val w = width * value
-
-        if (w > 0f) {
-            c.drawRoundRect(
-                0f, 0f,
-                maxOf(w, h), h,
-                r, r, fill
-            )
-        }
-    }
-}
-
-internal class RadarView(context: Context) : View(context) {
-
-    private var angle = 0f
+    // Smoothly displayed value; the plane rides this, so motion
+    // stays fluid between the throttled progress updates.
+    private var shown = 0f
     private var animator: ValueAnimator? = null
 
-    private val ring = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        style = Paint.Style.STROKE
-        strokeWidth = 3f
-        color = Color.parseColor("#6669F0AE")
-    }
-
-    private val sweep = Paint(Paint.ANTI_ALIAS_FLAG)
-
-    private val dot = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.parseColor("#B9F6CA")
-    }
-
-    private val core = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.parseColor("#3300E676")
-    }
-
-    private val spots = arrayOf(
-        floatArrayOf(20f, 0.55f),
-        floatArrayOf(75f, 0.85f),
-        floatArrayOf(140f, 0.7f),
-        floatArrayOf(200f, 0.9f),
-        floatArrayOf(255f, 0.5f),
-        floatArrayOf(320f, 0.78f)
-    )
-
-    override fun onSizeChanged(
-        w: Int,
-        h: Int,
-        ow: Int,
-        oh: Int
-    ) {
-        super.onSizeChanged(w, h, ow, oh)
-
-        sweep.shader = SweepGradient(
-            w / 2f,
-            h / 2f,
-            intArrayOf(
-                Color.TRANSPARENT,
-                Color.parseColor("#AA00E676")
-            ),
-            floatArrayOf(0.72f, 1f)
-        )
-    }
-
-    override fun onAttachedToWindow() {
-        super.onAttachedToWindow()
-
-        animator = ValueAnimator.ofFloat(0f, 360f).apply {
-            duration = 2600
-            repeatCount = ValueAnimator.INFINITE
-            interpolator = LinearInterpolator()
-
+    private fun animateTo(target: Float) {
+        animator?.cancel()
+        if (!isAttachedToWindow) {
+            shown = target
+            invalidate()
+            return
+        }
+        animator = ValueAnimator.ofFloat(shown, target).apply {
+            duration = 280
             addUpdateListener {
-                angle = it.animatedValue as Float
+                shown = it.animatedValue as Float
                 invalidate()
             }
-
             start()
         }
     }
@@ -156,42 +122,147 @@ internal class RadarView(context: Context) : View(context) {
     override fun onDetachedFromWindow() {
         animator?.cancel()
         animator = null
+        shown = percent.toFloat()
         super.onDetachedFromWindow()
     }
 
+    private val density = resources.displayMetrics.density
+
+    private val track = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeCap = Paint.Cap.ROUND
+        color = Color.parseColor("#FFE7DE")
+    }
+
+    private val orbit = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeCap = Paint.Cap.ROUND
+        color = Color.parseColor("#F5A68D")
+    }
+
+    private val progress = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeCap = Paint.Cap.ROUND
+    }
+
+    private val badge = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.FILL
+    }
+
+    private val badgeRing = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        color = Color.WHITE
+    }
+
+    private val planeWhite = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.FILL
+        color = Color.WHITE
+    }
+
+    private val planeShade = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.FILL
+        color = Color.parseColor("#FFD8CA")
+    }
+
+    private val planeFold = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.FILL
+        color = Color.parseColor("#FFC0AC")
+    }
+
+    private val arc = RectF()
+    private val planePath = Path()
+
+    override fun onSizeChanged(w: Int, h: Int, ow: Int, oh: Int) {
+        super.onSizeChanged(w, h, ow, oh)
+        progress.shader = LinearGradient(
+            0f, 0f, w.toFloat(), 0f,
+            intArrayOf(
+                Color.parseColor("#FFB199"),
+                Color.parseColor("#F98D73"),
+                Color.parseColor("#E96F52")
+            ),
+            floatArrayOf(0f, 0.55f, 1f),
+            Shader.TileMode.CLAMP
+        )
+        badge.shader = LinearGradient(
+            0f, 0f, w.toFloat(), h.toFloat(),
+            intArrayOf(
+                Color.parseColor("#FFB199"),
+                Color.parseColor("#F98D73"),
+                Color.parseColor("#EE7757")
+            ),
+            floatArrayOf(0f, 0.55f, 1f),
+            Shader.TileMode.CLAMP
+        )
+    }
+
     override fun onDraw(c: Canvas) {
-        val cx = width / 2f
-        val cy = height / 2f
-        val r = minOf(cx, cy) - 4f
+        val stroke = 12f * density
+        track.strokeWidth = stroke
+        progress.strokeWidth = stroke
+        orbit.strokeWidth = 5f * density
+        orbit.pathEffect = DashPathEffect(
+            floatArrayOf(0.1f, 11f * density), 0f
+        )
 
-        for (i in 1..4) {
-            c.drawCircle(cx, cy, r * i / 4f, ring)
+        // Inset leaves room for the plane badge at the arc tip.
+        val inset = 16f * density
+        val diameter = minOf(
+            width - inset * 2,
+            (height - inset) * 2
+        )
+        if (diameter <= 0f) return
+
+        val left = (width - diameter) / 2f
+        val top = inset
+        arc.set(left, top, left + diameter, top + diameter)
+
+        // Semicircle: from 180 degrees sweeping 180 to the right.
+        c.drawArc(arc, 180f, 180f, false, track)
+        c.drawArc(arc, 180f, 180f, false, orbit)
+        if (shown > 0f) {
+            c.drawArc(arc, 180f, 180f * shown / 100f, false, progress)
         }
 
-        c.drawCircle(cx, cy, r * 0.28f, core)
+        // Paper-plane badge riding the tip of the progress arc.
+        val angleDeg = 180.0 + 180.0 * shown / 100.0
+        val angleRad = Math.toRadians(angleDeg)
+        val radius = diameter / 2f
+        val tipX = arc.centerX() + (radius * cos(angleRad)).toFloat()
+        val tipY = arc.centerY() + (radius * sin(angleRad)).toFloat()
+        val badgeR = 13f * density
 
+        c.drawCircle(tipX, tipY, badgeR, badge)
+        badgeRing.strokeWidth = 2f * density
+        c.drawCircle(tipX, tipY, badgeR - density, badgeRing)
+
+        // Plane points along the arc's tangent direction.
         c.save()
-        c.rotate(angle, cx, cy)
-        c.drawCircle(cx, cy, r, sweep)
+        c.translate(tipX, tipY)
+        c.rotate((angleDeg + 90.0).toFloat())
+        val u = badgeR / 20f
+        drawPlane(c, u)
         c.restore()
+    }
 
-        for (s in spots) {
-            val rad = Math.toRadians(s[0].toDouble())
-
-            val pulse = 0.5 + 0.5 * sin(
-                Math.toRadians((angle + s[0]).toDouble())
-            )
-
-            dot.alpha = (60 + 195 * pulse)
-                .toInt()
-                .coerceIn(0, 255)
-
-            c.drawCircle(
-                cx + (r * s[1] * cos(rad)).toFloat(),
-                cy + (r * s[1] * sin(rad)).toFloat(),
-                7f,
-                dot
-            )
+    // Paper plane from the app icon, nose pointing +x, in units
+    // where the badge radius is 20.
+    private fun drawPlane(c: Canvas, u: Float) {
+        fun poly(paint: Paint, vararg pts: Float) {
+            planePath.reset()
+            planePath.moveTo(pts[0] * u, pts[1] * u)
+            var i = 2
+            while (i < pts.size) {
+                planePath.lineTo(pts[i] * u, pts[i + 1] * u)
+                i += 2
+            }
+            planePath.close()
+            c.drawPath(planePath, paint)
         }
+
+        poly(planeWhite, 13f, 0f, -11f, -9f, -3f, 0f)
+        poly(planeShade, 13f, 0f, -3f, 0f, -7f, 10f)
+        poly(planeFold, -3f, 0f, -7f, 10f, -1f, 3f)
     }
 }
+

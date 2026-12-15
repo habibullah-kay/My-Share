@@ -76,7 +76,7 @@ internal fun MainActivity.iconButton(
     action: () -> Unit
 ): TextView = tv(glyph, 20f, "#FFFFFF").apply {
     gravity = Gravity.CENTER
-    background = solid("#33FFFFFF", 22)
+    background = solid("#2EFFFFFF", 16, "#40FFFFFF", 1)
     layoutParams = LinearLayout.LayoutParams(dp(44), dp(44)).apply {
         leftMargin = dp(8)
     }
@@ -133,7 +133,7 @@ internal fun MainActivity.bob(
 
 internal fun MainActivity.sizeText(bytes: Long): String =
     when {
-        bytes < 0 -> "সাইজ অজানা"
+        bytes < 0 -> "Unknown size"
         bytes >= 1073741824L ->
             "%.2f GB".format(bytes / 1073741824.0)
 
@@ -145,13 +145,13 @@ internal fun MainActivity.sizeText(bytes: Long): String =
 
 internal fun MainActivity.secText(seconds: Long): String =
     if (seconds < 60) {
-        "$seconds সেকেন্ড"
+        "$seconds sec"
     } else {
-        "${seconds / 60} মি ${seconds % 60} সে"
+        "${seconds / 60} min ${seconds % 60} sec"
     }
 
 internal fun MainActivity.fmtFiles(count: Int): String =
-    "$count ফাইল"
+    "$count files"
 
 internal fun MainActivity.deviceName(): String =
     try {

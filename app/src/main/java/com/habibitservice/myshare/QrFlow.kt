@@ -67,21 +67,19 @@ internal fun MainActivity.clearPairing() {
 internal fun MainActivity.buildQrText(): String {
     val o = JSONObject()
 
+    // Automatic transport: the QR carries everything both
+    // paths need (Wi-Fi Direct name/address and the Nearby
+    // secret), so the scanner can try Direct first and fall
+    // back to Nearby on its own.
     o.put("app", "myshare")
-    o.put("v", 1)
+    o.put("v", 2)
+    o.put("m", "a")
     o.put("i", qrId)
+    o.put("n", if (ownP2pName.isNotBlank()) ownP2pName else deviceName())
+    o.put("s", qrSecret)
 
-    if (useDirect) {
-        o.put("m", "d")
-        o.put("n", if (ownP2pName.isNotBlank()) ownP2pName else deviceName())
-
-        if (validMac(ownP2pAddress)) {
-            o.put("a", ownP2pAddress)
-        }
-    } else {
-        o.put("m", "n")
-        o.put("n", deviceName())
-        o.put("s", qrSecret)
+    if (validMac(ownP2pAddress)) {
+        o.put("a", ownP2pAddress)
     }
 
     return o.toString()
@@ -95,7 +93,7 @@ internal fun MainActivity.refreshQr() {
     try {
         image.setImageBitmap(QrTools.make(buildQrText(), 700))
     } catch (e: Exception) {
-        show("QR বানানো যায়নি: ${e.message}")
+        show("Could not create the QR code. Please try again.")
     }
 }
 
@@ -155,26 +153,33 @@ internal fun MainActivity.onQrScanned(raw: String) {
     if (o == null || o.optString("app") != "myshare") {
         Toast.makeText(
             this,
-            "এটি My Share-এর QR কোড নয়",
+            "This is not a My Share QR code",
             Toast.LENGTH_LONG
         ).show()
         return
     }
 
-    val direct = o.optString("m") == "d"
-
-    if (direct && !hasDirect) {
-        Toast.makeText(
-            this,
-            "এই ফোনে Wi-Fi Direct নেই। অন্য ফোনের সেটিংসে Nearby মোড দিয়ে আবার QR দেখান।",
-            Toast.LENGTH_LONG
-        ).show()
-        return
-    }
-
-    if (direct != useDirect) {
-        useDirect = direct
-        prefs.edit().putBoolean("direct", direct).apply()
+    // Old QR codes pinned a mode ("d"/"n"); new ones are
+    // automatic ("a"). Old codes are still understood: that
+    // session simply uses the transport the code names.
+    val mode = o.optString("m")
+    beginAutoTransport()
+    when (mode) {
+        "d" -> {
+            if (!hasDirect) {
+                Toast.makeText(
+                    this,
+                    "This phone cannot use the connection in that QR code. Please tap Receive on the other phone and scan again.",
+                    Toast.LENGTH_LONG
+                ).show()
+                return
+            }
+            autoFallbackUsed = true
+        }
+        "n" -> {
+            useDirect = false
+            autoFallbackUsed = true
+        }
     }
 
     pairId = o.optString("i")
@@ -205,7 +210,7 @@ internal fun MainActivity.handleAuth(id: String, text: String) {
         awaitingProof = false
         client.disconnectFromEndpoint(id)
         endpoint = null
-        show("QR কোড মেলেনি, সংযোগ বাতিল")
+        show("QR code did not match, connection cancelled")
     }
 }
 

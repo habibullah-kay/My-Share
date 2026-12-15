@@ -1,0 +1,69 @@
+<?xml version="1.0" encoding="utf-8"?>
+<com.habibitservice.myshare.Square xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content">
+
+    <FrameLayout
+        android:id="@+id/tileGrid"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:background="@drawable/bg_tile">
+
+        <ImageView
+            android:id="@+id/imgGridThumb"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:background="@drawable/bg_tile"
+            android:contentDescription="File preview"
+            android:scaleType="centerCrop" />
+
+        <TextView
+            android:id="@+id/txtGridGlyph"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:gravity="center"
+            android:text="🖼"
+            android:textSize="30sp"
+            android:visibility="gone" />
+
+        <View
+            android:id="@+id/viewGridDim"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:background="@drawable/bg_dim_tile"
+            android:visibility="gone" />
+
+        <TextView
+            android:id="@+id/txtGridLabel"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_gravity="bottom"
+            android:background="@drawable/bg_scrim_bottom"
+            android:ellipsize="end"
+            android:maxLines="1"
+            android:paddingStart="9dp"
+            android:paddingTop="16dp"
+            android:paddingEnd="9dp"
+            android:paddingBottom="7dp"
+            android:text="3.2 MB"
+            android:textColor="@color/white"
+            android:textSize="11sp"
+            android:textStyle="bold" />
+
+        <TextView
+            android:id="@+id/txtGridCheck"
+            android:layout_width="26dp"
+            android:layout_height="26dp"
+            android:layout_gravity="top|end"
+            android:layout_margin="7dp"
+            android:background="@drawable/bg_check_badge"
+            android:gravity="center"
+            android:text="✓"
+            android:textColor="@color/white"
+            android:textSize="14sp"
+            android:textStyle="bold"
+            android:visibility="gone" />
+
+    </FrameLayout>
+
+</com.habibitservice.myshare.Square>

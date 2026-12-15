@@ -12,24 +12,17 @@
         android:orientation="vertical"
         android:padding="24dp">
 
-        <ImageButton
-            android:id="@+id/btnAboutBack"
-            android:layout_width="44dp"
-            android:layout_height="44dp"
-            android:layout_gravity="start"
-            android:background="@drawable/bg_icon_container"
-            android:contentDescription="Back"
-            android:src="@android:drawable/ic_media_previous"
-            android:tint="@color/primary" />
 
-        <TextView
+        <ImageView
             android:layout_width="112dp"
             android:layout_height="112dp"
             android:layout_marginTop="48dp"
-            android:background="@drawable/bg_icon_container"
-            android:gravity="center"
-            android:text="📲"
-            android:textSize="58sp" />
+            android:background="@drawable/bg_hero"
+            android:clipToOutline="true"
+            android:contentDescription="My Share"
+            android:elevation="4dp"
+            android:scaleType="centerCrop"
+            android:src="@mipmap/ic_launcher" />
 
         <TextView
             android:layout_width="match_parent"
@@ -38,7 +31,7 @@
             android:gravity="center"
             android:text="My Share"
             android:textColor="@color/text_primary"
-            android:textSize="28sp"
+            android:textSize="30sp"
             android:textStyle="bold" />
 
         <TextView
@@ -46,7 +39,7 @@
             android:layout_height="wrap_content"
             android:layout_marginTop="8dp"
             android:gravity="center"
-            android:text="দ্রুত, সহজ ও নিরাপদ ফাইল আদান-প্রদান"
+            android:text="Fast, easy and safe file sharing"
             android:textColor="@color/text_secondary"
             android:textSize="14sp" />
 
@@ -55,8 +48,9 @@
             android:layout_height="wrap_content"
             android:layout_marginTop="34dp"
             android:background="@drawable/bg_card"
+            android:elevation="2dp"
             android:orientation="vertical"
-            android:padding="18dp">
+            android:padding="20dp">
 
             <TextView
                 android:layout_width="match_parent"
@@ -71,7 +65,7 @@
                 android:layout_height="wrap_content"
                 android:layout_marginTop="12dp"
                 android:lineSpacingExtra="5dp"
-                android:text="My Share হলো একটি ফাইল ট্রান্সফার অ্যাপ। এর মাধ্যমে কাছাকাছি ডিভাইসের মধ্যে ছবি, ভিডিও, অডিও, ডকুমেন্ট ও অন্যান্য ফাইল আদান-প্রদান করা যায়।"
+                android:text="My Share is a file transfer app. Send photos, videos, audio, documents and other files between nearby devices."
                 android:textColor="@color/text_secondary"
                 android:textSize="14sp" />
 
@@ -106,7 +100,7 @@
             android:layout_height="wrap_content"
             android:layout_marginTop="30dp"
             android:gravity="center"
-            android:text="Made with care"
+            android:text="Made by Habib IT Service"
             android:textColor="@color/text_muted"
             android:textSize="12sp" />
 

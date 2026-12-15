@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- My Share icon: Variant 3 Orbit Trail (white paper plane, dotted orbit, coral) -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp" android:height="108dp"
+    android:viewportWidth="108" android:viewportHeight="108">
+    <!-- Glyph shrunk so nothing is cut in square or round masks -->
+    <group android:pivotX="54" android:pivotY="54" android:scaleX="0.82" android:scaleY="0.82">
+    <path android:fillColor="#FFFFFF" android:pathData="M21.39,63.99a1.30,1.30 0 1,0 2.59,0a1.30,1.30 0 1,0 -2.59,0zM20.12,58.26a1.30,1.30 0 1,0 2.59,0a1.30,1.30 0 1,0 -2.59,0zM19.88,52.39a1.30,1.30 0 1,0 2.59,0a1.30,1.30 0 1,0 -2.59,0zM20.69,46.57a1.30,1.30 0 1,0 2.59,0a1.30,1.30 0 1,0 -2.59,0zM22.52,40.99a1.30,1.30 0 1,0 2.59,0a1.30,1.30 0 1,0 -2.59,0zM25.32,35.83a1.30,1.30 0 1,0 2.59,0a1.30,1.30 0 1,0 -2.59,0zM28.99,31.25a1.30,1.30 0 1,0 2.59,0a1.30,1.30 0 1,0 -2.59,0zM33.42,27.39a1.30,1.30 0 1,0 2.59,0a1.30,1.30 0 1,0 -2.59,0zM38.46,24.38a1.30,1.30 0 1,0 2.59,0a1.30,1.30 0 1,0 -2.59,0zM43.96,22.32a1.30,1.30 0 1,0 2.59,0a1.30,1.30 0 1,0 -2.59,0zM49.74,21.27a1.30,1.30 0 1,0 2.59,0a1.30,1.30 0 1,0 -2.59,0zM55.61,21.27a1.30,1.30 0 1,0 2.59,0a1.30,1.30 0 1,0 -2.59,0zM61.39,22.31a1.30,1.30 0 1,0 2.59,0a1.30,1.30 0 1,0 -2.59,0zM66.90,24.36a1.30,1.30 0 1,0 2.59,0a1.30,1.30 0 1,0 -2.59,0zM71.95,27.36a1.30,1.30 0 1,0 2.59,0a1.30,1.30 0 1,0 -2.59,0zM76.38,31.21a1.30,1.30 0 1,0 2.59,0a1.30,1.30 0 1,0 -2.59,0zM80.06,35.79a1.30,1.30 0 1,0 2.59,0a1.30,1.30 0 1,0 -2.59,0zM82.86,40.95a1.30,1.30 0 1,0 2.59,0a1.30,1.30 0 1,0 -2.59,0z" />
+    <path android:fillColor="#FFFFFF" android:pathData="M23.73,70.26a2.94,2.94 0 1,0 5.88,0a2.94,2.94 0 1,0 -5.88,0z" />
+    <path android:fillColor="#FFFFFF" android:pathData="M74.93,32.21L36.18,50.19L52.44,57.46L60.40,72.33L56.25,56.42z" />
+    </group>
+</vector>

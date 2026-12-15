@@ -1,8 +1,15 @@
 <?xml version="1.0" encoding="utf-8"?>
-<ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
-    android:id="@+id/homeScroll"
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
+    android:background="@color/background"
+    android:orientation="vertical">
+
+<ScrollView
+    android:id="@+id/homeScroll"
+    android:layout_width="match_parent"
+    android:layout_height="0dp"
+    android:layout_weight="1"
     android:background="@color/background"
     android:fillViewport="true"
     android:scrollbars="none">
@@ -10,71 +17,93 @@
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
+        android:background="@drawable/bg_home_gradient"
         android:orientation="vertical"
-        android:padding="20dp">
+        android:paddingStart="20dp"
+        android:paddingTop="20dp"
+        android:paddingEnd="20dp"
+        android:paddingBottom="24dp">
 
-        <!-- Header -->
+        <!-- Header: clean Variant 3 mark beside the My Share title,
+             scan and settings buttons on the right. The full-bleed
+             page gradient replaces the former hero box. -->
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:gravity="center_vertical"
             android:orientation="horizontal">
 
-            <TextView
-                android:layout_width="48dp"
-                android:layout_height="48dp"
-                android:background="@drawable/bg_icon_container"
-                android:gravity="center"
-                android:text="📲"
-                android:textSize="25sp" />
+            <ImageView
+                android:layout_width="76dp"
+                android:layout_height="64dp"
+                android:contentDescription="My Share"
+                android:scaleType="fitCenter"
+                android:src="@drawable/ic_launcher_foreground" />
 
-            <TextView
-                android:id="@+id/txtAppName"
+            <LinearLayout
                 android:layout_width="0dp"
                 android:layout_height="wrap_content"
-                android:layout_marginStart="12dp"
+                android:layout_marginStart="2dp"
                 android:layout_weight="1"
-                android:text="My Share"
-                android:textColor="@color/text_primary"
-                android:textSize="25sp"
-                android:textStyle="bold" />
+                android:orientation="vertical">
+
+                <TextView
+                    android:id="@+id/txtAppName"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:text="My Share"
+                    android:textColor="@color/hero_text"
+                    android:textSize="29sp"
+                    android:textStyle="bold" />
+
+                <TextView
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="2dp"
+                    android:text="Share files in moments"
+                    android:textColor="@color/hero_sub"
+                    android:textSize="14sp"
+                    android:textStyle="bold" />
+
+            </LinearLayout>
 
             <ImageButton
                 android:id="@+id/btnScan"
-                android:layout_width="44dp"
-                android:layout_height="44dp"
-                android:background="@drawable/bg_icon_container"
-                android:contentDescription="Scan devices"
-                android:src="@android:drawable/ic_menu_search"
-                android:tint="@color/primary" />
+                android:layout_width="48dp"
+                android:layout_height="48dp"
+                android:background="?android:attr/selectableItemBackgroundBorderless"
+                android:contentDescription="Scan QR code"
+                android:padding="12dp"
+                android:src="@drawable/ic_scan_brackets"
+                android:tint="@android:color/white" />
 
             <ImageButton
                 android:id="@+id/btnSettings"
-                android:layout_width="44dp"
-                android:layout_height="44dp"
-                android:layout_marginStart="8dp"
-                android:background="@drawable/bg_icon_container"
+                android:layout_width="48dp"
+                android:layout_height="48dp"
+                android:layout_marginStart="10dp"
+                android:background="?android:attr/selectableItemBackgroundBorderless"
                 android:contentDescription="Settings"
-                android:src="@android:drawable/ic_menu_preferences"
-                android:tint="@color/primary" />
+                android:padding="12dp"
+                android:src="@drawable/ic_settings"
+                android:tint="@android:color/white" />
 
         </LinearLayout>
 
-        <!-- Tagline -->
-        <TextView
+        <!-- Height is adjusted in showHome() from the display height:
+             midway between the original top-glued position and the
+             over-lowered mockup, without crowding short screens. -->
+        <View
+            android:id="@+id/homeHeroSpacer"
             android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="22dp"
-            android:gravity="center"
-            android:text="মুহূর্তে ফাইল শেয়ার করুন"
-            android:textColor="@color/text_secondary"
-            android:textSize="16sp"
-            android:textStyle="bold" />
+            android:layout_height="10dp" />
+
+
 
         <!-- Send and Receive -->
         <LinearLayout
             android:layout_width="match_parent"
-            android:layout_height="150dp"
+            android:layout_height="154dp"
             android:layout_marginTop="18dp"
             android:orientation="horizontal">
 
@@ -84,8 +113,9 @@
                 android:layout_height="match_parent"
                 android:layout_marginEnd="7dp"
                 android:layout_weight="1"
-                android:background="@drawable/bg_primary_button"
+                android:background="@drawable/bg_hero_send"
                 android:clickable="true"
+                android:elevation="4dp"
                 android:focusable="true"
                 android:gravity="center"
                 android:orientation="vertical">
@@ -94,16 +124,16 @@
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
                     android:text="➤"
-                    android:textColor="@color/white"
-                    android:textSize="38sp" />
+                    android:textColor="@color/accent"
+                    android:textSize="42sp" />
 
                 <TextView
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
-                    android:layout_marginTop="6dp"
+                    android:layout_marginTop="7dp"
                     android:text="Send"
-                    android:textColor="@color/white"
-                    android:textSize="20sp"
+                    android:textColor="@color/primary_deep"
+                    android:textSize="23sp"
                     android:textStyle="bold" />
 
             </LinearLayout>
@@ -114,8 +144,9 @@
                 android:layout_height="match_parent"
                 android:layout_marginStart="7dp"
                 android:layout_weight="1"
-                android:background="@drawable/bg_secondary_button"
+                android:background="@drawable/bg_hero_receive"
                 android:clickable="true"
+                android:elevation="4dp"
                 android:focusable="true"
                 android:gravity="center"
                 android:orientation="vertical">
@@ -124,123 +155,150 @@
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
                     android:text="⬇"
-                    android:textColor="@color/primary"
-                    android:textSize="38sp" />
+                    android:textColor="@color/white"
+                    android:textSize="42sp" />
 
                 <TextView
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
-                    android:layout_marginTop="6dp"
+                    android:layout_marginTop="7dp"
                     android:text="Receive"
-                    android:textColor="@color/primary_dark"
-                    android:textSize="20sp"
+                    android:textColor="@color/white"
+                    android:textSize="23sp"
                     android:textStyle="bold" />
 
             </LinearLayout>
 
         </LinearLayout>
 
-        <!-- Connection Status -->
+
+        <!-- History -->
         <LinearLayout
-            android:id="@+id/cardConnection"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="20dp"
-            android:background="@drawable/bg_card"
+            android:layout_marginTop="40dp"
             android:gravity="center_vertical"
             android:orientation="horizontal"
-            android:padding="16dp">
+            android:paddingStart="4dp"
+            android:paddingEnd="4dp">
 
             <TextView
-                android:layout_width="40dp"
-                android:layout_height="40dp"
-                android:background="@drawable/bg_icon_container"
-                android:gravity="center"
-                android:text="✓"
-                android:textColor="@color/success"
-                android:textSize="22sp"
-                android:textStyle="bold" />
-
-            <LinearLayout
                 android:layout_width="0dp"
                 android:layout_height="wrap_content"
-                android:layout_marginStart="12dp"
                 android:layout_weight="1"
-                android:orientation="vertical">
-
-                <TextView
-                    android:id="@+id/txtConnectionTitle"
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:text="শেয়ার করার জন্য প্রস্তুত"
-                    android:textColor="@color/text_primary"
-                    android:textSize="15sp"
-                    android:textStyle="bold" />
-
-                <TextView
-                    android:id="@+id/txtConnectionSubtitle"
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:layout_marginTop="3dp"
-                    android:text="কাছাকাছি ডিভাইসের সাথে যুক্ত হন"
-                    android:textColor="@color/text_secondary"
-                    android:textSize="12sp" />
-
-            </LinearLayout>
+                android:text="History"
+                android:textColor="@color/text_primary"
+                android:textSize="20sp"
+                android:textStyle="bold" />
 
             <TextView
+                android:id="@+id/btnSeeAllHistory"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:text="📶"
-                android:textSize="22sp" />
+                android:clickable="true"
+                android:focusable="true"
+                android:padding="6dp"
+                android:text="See all"
+                android:textColor="@color/primary_dark"
+                android:textSize="14sp"
+                android:textStyle="bold" />
 
         </LinearLayout>
 
-        <!-- Illustration Area -->
-        <FrameLayout
-            android:layout_width="match_parent"
-            android:layout_height="170dp"
-            android:layout_marginTop="18dp">
-
-            <TextView
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:layout_gravity="center_vertical|start"
-                android:layout_marginStart="32dp"
-                android:text="📱"
-                android:textSize="65sp" />
-
-            <TextView
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:layout_gravity="center_vertical|end"
-                android:layout_marginEnd="32dp"
-                android:text="📱"
-                android:textSize="65sp" />
-
-            <TextView
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:layout_gravity="center"
-                android:text="⇄"
-                android:textColor="@color/primary"
-                android:textSize="48sp"
-                android:textStyle="bold" />
-
-        </FrameLayout>
-
-        <!-- Bottom Message -->
-        <TextView
+        <LinearLayout
+            android:id="@+id/layoutHomeHistory"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:background="@drawable/bg_primary_button"
+            android:layout_marginTop="12dp"
+            android:orientation="vertical" />
+
+        <LinearLayout
+            android:id="@+id/layoutHomeHistoryEmpty"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="12dp"
+            android:background="@drawable/bg_card"
+            android:elevation="1dp"
             android:gravity="center"
-            android:padding="14dp"
-            android:text="⚡ দ্রুত  •  সহজ  •  ইন্টারনেট ছাড়া"
-            android:textColor="@color/white"
-            android:textSize="14sp"
-            android:textStyle="bold" />
+            android:orientation="vertical"
+            android:padding="26dp"
+            android:visibility="gone">
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="No transfers yet"
+                android:textColor="@color/text_primary"
+                android:textSize="16sp"
+                android:textStyle="bold" />
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="5dp"
+                android:gravity="center"
+                android:text="Sent and received files will appear here"
+                android:textColor="@color/text_secondary"
+                android:textSize="13sp" />
+
+        </LinearLayout>
+
 
     </LinearLayout>
 
 </ScrollView>
+
+    <!-- Own house-ad banner: full width, short height, raised
+         slightly above the bottom edge. Collapsed (gone) until
+         a valid remote ad config + image are available; see
+         AdBanner.kt. History scrolls above it, no overlap. -->
+    <FrameLayout
+        android:id="@+id/layoutAdBanner"
+        android:layout_width="match_parent"
+        android:layout_height="56dp"
+        android:layout_marginStart="16dp"
+        android:layout_marginTop="8dp"
+        android:layout_marginEnd="16dp"
+        android:layout_marginBottom="16dp"
+        android:background="@drawable/bg_ad_banner"
+        android:clickable="true"
+        android:clipToOutline="true"
+        android:elevation="3dp"
+        android:focusable="true"
+        android:visibility="gone">
+
+        <ImageView
+            android:id="@+id/imgAdBanner"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:contentDescription="Advertisement"
+            android:scaleType="centerCrop" />
+
+        <TextView
+            android:id="@+id/txtAdTitle"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:gravity="center"
+            android:paddingStart="36dp"
+            android:paddingEnd="16dp"
+            android:textColor="@color/text_primary"
+            android:textSize="15sp"
+            android:textStyle="bold"
+            android:visibility="gone" />
+
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_gravity="top|start"
+            android:background="@drawable/bg_ad_label"
+            android:paddingStart="5dp"
+            android:paddingTop="1dp"
+            android:paddingEnd="5dp"
+            android:paddingBottom="1dp"
+            android:text="Ad"
+            android:textColor="@color/text_muted"
+            android:textSize="9sp" />
+
+    </FrameLayout>
+
+</LinearLayout>

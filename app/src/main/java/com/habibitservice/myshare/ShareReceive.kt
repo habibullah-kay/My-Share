@@ -5,7 +5,7 @@ import android.net.Uri
 import android.os.Build
 import android.widget.Toast
 
-// অন্য অ্যাপ (Gallery, ফাইল ম্যানেজার ইত্যাদি) থেকে Share করা ফাইলের Uri তালিকা
+// Uri list of files shared from other apps (Gallery, file managers, etc.)
 @Suppress("DEPRECATION")
 internal fun sharedUris(shared: Intent): List<Uri> {
     val list = ArrayList<Uri>()
@@ -33,7 +33,7 @@ internal fun sharedUris(shared: Intent): List<Uri> {
         }
     }
 
-    // কিছু অ্যাপ শুধু ClipData দেয়
+    // Some apps only provide ClipData
     if (list.isEmpty()) {
         val clip = shared.clipData
 
@@ -59,13 +59,13 @@ internal fun MainActivity.handleShareIntent(shared: Intent?) {
 
     val uris = sharedUris(shared)
 
-    // একই ইনটেন্ট দ্বিতীয়বার প্রক্রিয়া না করার জন্য
+    // Avoid processing the same intent twice
     intent = Intent(Intent.ACTION_MAIN)
 
     if (uris.isEmpty()) {
         Toast.makeText(
             this,
-            "শুধু ফাইল শেয়ার করা যায়, টেক্সট নয়",
+            "Only files can be shared, not text",
             Toast.LENGTH_LONG
         ).show()
         return
@@ -74,7 +74,7 @@ internal fun MainActivity.handleShareIntent(shared: Intent?) {
     if (sendingNow || receivingNow || sendingId != null) {
         Toast.makeText(
             this,
-            "চলমান ট্রান্সফার শেষ হলে আবার শেয়ার করুন",
+            "Share again after the current transfer finishes",
             Toast.LENGTH_LONG
         ).show()
         return
@@ -93,7 +93,7 @@ internal fun MainActivity.handleShareIntent(shared: Intent?) {
 
     Toast.makeText(
         this,
-        "${picked.size} টি ফাইল পাঠানোর জন্য নেওয়া হয়েছে",
+        "${picked.size} files selected for sending",
         Toast.LENGTH_SHORT
     ).show()
 

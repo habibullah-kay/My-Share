@@ -13,23 +13,14 @@
         android:gravity="center_vertical"
         android:orientation="horizontal">
 
-        <ImageButton
-            android:id="@+id/btnHistoryBack"
-            android:layout_width="44dp"
-            android:layout_height="44dp"
-            android:background="@drawable/bg_icon_container"
-            android:contentDescription="Back"
-            android:src="@android:drawable/ic_media_previous"
-            android:tint="@color/primary" />
 
         <TextView
             android:layout_width="0dp"
             android:layout_height="wrap_content"
-            android:layout_marginStart="12dp"
             android:layout_weight="1"
             android:text="Transfer History"
             android:textColor="@color/text_primary"
-            android:textSize="22sp"
+            android:textSize="24sp"
             android:textStyle="bold" />
 
         <ImageButton
@@ -47,7 +38,7 @@
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:layout_marginTop="22dp"
-        android:text="আপনার ফাইল আদান-প্রদানের তালিকা"
+        android:text="Your file transfer history"
         android:textColor="@color/text_secondary"
         android:textSize="14sp" />
 
@@ -76,16 +67,18 @@
         android:visibility="gone">
 
         <TextView
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
+            android:layout_width="104dp"
+            android:layout_height="104dp"
+            android:background="@drawable/bg_circle_soft"
+            android:gravity="center"
             android:text="📁"
-            android:textSize="58sp" />
+            android:textSize="50sp" />
 
         <TextView
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:layout_marginTop="14dp"
-            android:text="এখনো কোনো ইতিহাস নেই"
+            android:layout_marginTop="18dp"
+            android:text="No history yet"
             android:textColor="@color/text_primary"
             android:textSize="17sp"
             android:textStyle="bold" />
@@ -94,7 +87,7 @@
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:layout_marginTop="6dp"
-            android:text="ফাইল পাঠানো বা গ্রহণ করলে এখানে দেখা যাবে"
+            android:text="Sent and received files will appear here"
             android:textColor="@color/text_secondary"
             android:textSize="13sp" />
 

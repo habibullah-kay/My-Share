@@ -22,14 +22,14 @@ internal class FrameOverlay(context: Context) : View(context) {
     }
 
     private val corner = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.parseColor("#22C55E")
+        color = Color.parseColor("#FFFFFF")
         style = Paint.Style.STROKE
         strokeWidth = 5f * density
         strokeCap = Paint.Cap.ROUND
     }
 
     private val line = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.parseColor("#CC22C55E")
+        color = Color.parseColor("#CCFFFFFF")
         strokeWidth = 2.5f * density
         strokeCap = Paint.Cap.ROUND
     }

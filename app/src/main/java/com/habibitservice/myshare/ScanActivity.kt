@@ -287,7 +287,7 @@ class ScanActivity : Activity(), SurfaceHolder.Callback {
 
         } catch (e: Exception) {
             releaseCamera()
-            fail("Camera could not be opened: ${e.message}")
+            fail("Camera could not be opened. Please try again.")
         }
     }
 

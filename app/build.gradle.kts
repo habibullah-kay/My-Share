@@ -5,12 +5,12 @@ plugins {
 
 android {
     namespace = "com.habibitservice.myshare"
-    compileSdk = 35
+    compileSdk = 36
 
     defaultConfig {
         applicationId = "com.habibitservice.myshare"
         minSdk = 24
-        targetSdk = 35
+        targetSdk = 36
 
         versionCode =
             System.getenv("GITHUB_RUN_NUMBER")?.toInt() ?: 1
@@ -32,6 +32,26 @@ android {
                 storePassword = keystorePassword
                 keyAlias = "myshare"
                 keyPassword = keystorePassword
+            }
+            create("release") {
+                storeFile = keystoreFile
+                storePassword = keystorePassword
+                keyAlias = "myshare"
+                keyPassword = keystorePassword
+            }
+        }
+    }
+
+    buildTypes {
+        release {
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(
+                getDefaultProguardFile("proguard-android-optimize.txt"),
+                "proguard-rules.pro"
+            )
+            if (useCustomKey) {
+                signingConfig = signingConfigs.getByName("release")
             }
         }
     }
