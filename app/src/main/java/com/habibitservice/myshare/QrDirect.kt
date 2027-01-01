@@ -61,7 +61,19 @@ internal fun MainActivity.startAcceptServer(): Boolean {
             val server = ServerSocketChannel.open()
             server.socket().reuseAddress = true
             server.socket().receiveBufferSize = TransferConfig.SOCKET_BUFFER
-            server.bind(InetSocketAddress(port))
+            // Listen on one real interface address instead of 0.0.0.0.
+            // The peer always arrives on the address this phone advertises
+            // (QR host / Wi-Fi Direct group address), so binding there
+            // changes nothing for a legitimate transfer, but it stops an
+            // unknown device on mobile data or another Wi-Fi network from
+            // opening a control socket. When no usable address exists yet
+            // the wildcard bind is kept, otherwise receiving could not start.
+            val bindAddress = currentIpAddress().takeIf { it.isNotEmpty() }
+            if (bindAddress != null) {
+                server.bind(InetSocketAddress(bindAddress, port))
+            } else {
+                server.bind(InetSocketAddress(port))
+            }
             serverChannel = server
             serverSocket = server.socket()
             // Announce on the LAN while waiting to receive
