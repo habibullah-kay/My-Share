@@ -1,0 +1,14 @@
+# Gradle / build output
+build/
+.gradle/
+local.properties
+*.iml
+.idea/
+
+# Signing material — never commit a keystore
+myshare.jks
+*.jks
+*.keystore
+
+# Downloaded archives
+*.zip

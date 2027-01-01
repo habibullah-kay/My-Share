@@ -21,7 +21,10 @@ import java.io.File
 import java.io.IOException
 import java.io.PushbackInputStream
 import java.io.RandomAccessFile
+import java.net.Inet4Address
+import java.net.InetAddress
 import java.net.InetSocketAddress
+import java.net.NetworkInterface
 import java.net.ServerSocket
 import java.net.Socket
 import java.nio.ByteBuffer
@@ -334,6 +337,28 @@ internal fun MainActivity.checkConnection() {
 //   SAVE_ACK(2) 1 saved / 0 save failed / 2 hash mismatch, resend
 // Protocol v1 (no hello): original single-stream format, unchanged.
 
+/**
+ * Local address of this phone on the Wi-Fi Direct group interface.
+ * As group owner the group address is reported by the framework (usually
+ * 192.168.49.1); if it is missing we fall back to the interface address so
+ * the server still binds to a single, group-only address instead of 0.0.0.0.
+ */
+private fun groupOwnerAddress(info: WifiP2pInfo): String {
+    info.groupOwnerAddress?.hostAddress?.let { return it }
+
+    return NetworkInterface.getNetworkInterfaces()
+        ?.toList()
+        ?.firstOrNull { iface ->
+            iface.isUp && !iface.isLoopback &&
+                iface.name.startsWith("p2p", ignoreCase = true)
+        }
+        ?.inetAddresses
+        ?.toList()
+        ?.firstOrNull { it is Inet4Address }
+        ?.hostAddress
+        ?: throw IOException("Group owner address not found")
+}
+
 internal fun MainActivity.refreshDataChannels() {
     dataChannels = dataChannelMap.entries
         .sortedBy { it.key }
@@ -361,7 +386,16 @@ internal fun MainActivity.startLink(info: WifiP2pInfo) {
                 val server = ServerSocketChannel.open()
                 server.socket().reuseAddress = true
                 server.socket().receiveBufferSize = TransferConfig.SOCKET_BUFFER
-                server.bind(InetSocketAddress(port))
+                // Bind only to the Wi-Fi Direct group interface, never to
+                // 0.0.0.0: the peer reaches us on the group owner address,
+                // and nothing else on another network (mobile data, home
+                // Wi-Fi) should be able to open a control socket.
+                server.bind(
+                    InetSocketAddress(
+                        InetAddress.getByName(groupOwnerAddress(info)),
+                        port
+                    )
+                )
                 serverChannel = server
                 serverSocket = server.socket()
 
