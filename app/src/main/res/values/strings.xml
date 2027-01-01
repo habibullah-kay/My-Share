@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="widget_music_desc">My Share music player — white card</string>
+    <string name="widget_glow_desc">My Share music player — dark glow</string>
+</resources>

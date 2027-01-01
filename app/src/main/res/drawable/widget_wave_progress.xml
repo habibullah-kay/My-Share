@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Waveform progress: dim bars, coral bars clipped by progress. -->
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+    <item android:id="@android:id/background">
+        <bitmap
+            android:gravity="fill"
+            android:src="@drawable/widget_wave_dim" />
+    </item>
+    <item android:id="@android:id/progress">
+        <clip>
+            <bitmap
+                android:gravity="fill"
+                android:src="@drawable/widget_wave_coral" />
+        </clip>
+    </item>
+</layer-list>

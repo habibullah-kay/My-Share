@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <com.habibitservice.myshare.Square xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
     android:layout_width="match_parent"
     android:layout_height="wrap_content">
 
@@ -17,14 +18,14 @@
             android:contentDescription="File preview"
             android:scaleType="centerCrop" />
 
-        <TextView
-            android:id="@+id/txtGridGlyph"
+        <com.habibitservice.myshare.AppIconView
+            android:id="@+id/iconGridGlyph"
             android:layout_width="match_parent"
             android:layout_height="match_parent"
-            android:gravity="center"
-            android:text="🖼"
-            android:textSize="30sp"
-            android:visibility="gone" />
+            android:padding="32dp"
+            android:visibility="gone"
+            app:icon="image"
+            app:iconColor="@color/primary_dark" />
 
         <View
             android:id="@+id/viewGridDim"
@@ -50,19 +51,18 @@
             android:textSize="11sp"
             android:textStyle="bold" />
 
-        <TextView
-            android:id="@+id/txtGridCheck"
+        <com.habibitservice.myshare.AppIconView
+            android:id="@+id/iconGridCheck"
             android:layout_width="26dp"
             android:layout_height="26dp"
             android:layout_gravity="top|end"
             android:layout_margin="7dp"
             android:background="@drawable/bg_check_badge"
-            android:gravity="center"
-            android:text="✓"
-            android:textColor="@color/white"
-            android:textSize="14sp"
-            android:textStyle="bold"
-            android:visibility="gone" />
+            android:contentDescription="Selected"
+            android:padding="5dp"
+            android:visibility="gone"
+            app:icon="check"
+            app:iconColor="@color/primary_deep" />
 
     </FrameLayout>
 

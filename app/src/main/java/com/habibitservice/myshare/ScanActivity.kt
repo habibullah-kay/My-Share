@@ -322,7 +322,9 @@ class ScanActivity : Activity(), SurfaceHolder.Callback {
 
         val now = SystemClock.elapsedRealtime()
 
-        if (now - lastDecode < 150) return
+        // Decode is busy-gated on the worker, so a shorter
+        // gap only means the next frame is tried sooner.
+        if (now - lastDecode < 80) return
 
         lastDecode = now
         busy = true

@@ -1,15 +1,11 @@
 package com.habibitservice.myshare
 
 import android.content.Intent
-
 import android.content.ContentUris
 import android.content.pm.ApplicationInfo
-import android.graphics.Bitmap
-import android.graphics.BitmapFactory
 import android.net.Uri
 import android.os.Build
 import android.provider.MediaStore
-import android.util.Size
 import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -86,11 +82,17 @@ internal fun folderOf(
     return "root" to "Internal storage"
 }
 
+// Cached load (preview9): instant from memory/disk cache,
+// refreshed in the background. loadCategoryFresh below is
+// the uncached query the cache refresh uses.
 internal fun MainActivity.loadCategory(kind: Int): List<Entry> =
+    loadCategoryCached(kind)
+
+internal fun MainActivity.loadCategoryFresh(kind: Int): List<Entry> =
     when (kind) {
         0 -> queryMedia(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, 0)
         1 -> queryMedia(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, 1)
-        2 -> queryMedia(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, 2)
+        2 -> loadAllAudio()
         3 -> queryFiles(true)
         4 -> queryApps()
         else -> queryFiles(false)
@@ -98,7 +100,8 @@ internal fun MainActivity.loadCategory(kind: Int): List<Entry> =
 
 internal fun MainActivity.queryMedia(
     collection: Uri,
-    kind: Int
+    kind: Int,
+    limit: Int = 0
 ): List<Entry> {
     val out = ArrayList<Entry>()
 
@@ -129,12 +132,30 @@ internal fun MainActivity.queryMedia(
         columns += MediaStore.MediaColumns.DATA
     }
 
+    // Filter in SQL so thousands of tiny rows never reach
+    // Kotlin just to be thrown away.
+    val selection = StringBuilder(
+        MediaStore.MediaColumns.SIZE + " > 0"
+    )
+    if (kind == 0 && photosFilterOn()) {
+        selection.append(" AND ")
+            .append(MediaStore.MediaColumns.SIZE)
+            .append(" >= 50000")
+    }
+    if (kind == 2 && musicFilterOn()) {
+        selection.append(" AND ")
+            .append(MediaStore.MediaColumns.SIZE)
+            .append(" >= 500000")
+    }
+    val sortOrder = MediaStore.MediaColumns.DATE_MODIFIED +
+        " DESC" + if (limit > 0) " LIMIT $limit" else ""
+
     contentResolver.query(
         collection,
         columns.toTypedArray(),
+        selection.toString(),
         null,
-        null,
-        MediaStore.MediaColumns.DATE_MODIFIED + " DESC"
+        sortOrder
     )?.use { c ->
 
         val idIdx = c.getColumnIndexOrThrow(MediaStore.MediaColumns._ID)
@@ -156,7 +177,9 @@ internal fun MainActivity.queryMedia(
             val size = c.getLong(sizeIdx)
             val modified = c.getLong(dateIdx) * 1000
 
-            if (name != null && size > 0) {
+            if (name != null && size > 0 &&
+                !(kind == 0 && photosFilterOn() && size < 50_000)
+            ) {
                 val id = c.getLong(idIdx)
                 val uri = ContentUris.withAppendedId(collection, id)
                 val duration = if (durIdx >= 0) c.getLong(durIdx) else 0L
@@ -212,6 +235,20 @@ internal fun MainActivity.queryMedia(
     }
 
     return out
+}
+
+// Newest-first capped query for the quick first paint.
+internal fun MainActivity.queryMediaLimited(
+    kind: Int,
+    limit: Int
+): List<Entry> = when (kind) {
+    0 -> queryMedia(
+        MediaStore.Images.Media.EXTERNAL_CONTENT_URI, 0, limit
+    )
+    1 -> queryMedia(
+        MediaStore.Video.Media.EXTERNAL_CONTENT_URI, 1, limit
+    )
+    else -> emptyList()
 }
 
 @Suppress("DEPRECATION")
@@ -349,7 +386,7 @@ internal fun MainActivity.queryApps(): List<Entry> {
         var subtitle = subtitleOf(size, modified)
 
         if (split) {
-            subtitle += " • ⚠ Split app"
+            subtitle += " • Split app"
         }
 
         out += Entry(
@@ -381,7 +418,7 @@ internal fun MainActivity.loadFolders(): List<FolderInfo> {
     val sources: List<() -> List<Entry>> = listOf(
         { queryMedia(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, 0) },
         { queryMedia(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, 1) },
-        { queryMedia(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, 2) },
+        { loadAllAudio() },
         { queryFiles(true) }
     )
 
@@ -392,6 +429,10 @@ internal fun MainActivity.loadFolders(): List<FolderInfo> {
         }
     }
 
+    return groupFolders(all)
+}
+
+internal fun groupFolders(all: List<Entry>): List<FolderInfo> {
     val grouped = LinkedHashMap<String, MutableList<Entry>>()
 
     for (e in all) {
@@ -425,129 +466,3 @@ internal fun MainActivity.loadFolders(): List<FolderInfo> {
 
     return folders.sortedBy { it.name.lowercase() }
 }
-
-// Decodes an image stream downsampled to about reqPx on the
-// long side, so a huge album cover cannot exhaust memory.
-internal fun MainActivity.decodeSampled(uri: Uri, reqPx: Int): Bitmap? {
-    val bounds = BitmapFactory.Options().apply {
-        inJustDecodeBounds = true
-    }
-
-    contentResolver.openInputStream(uri)?.use {
-        BitmapFactory.decodeStream(it, null, bounds)
-    } ?: return null
-
-    if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
-
-    var sample = 1
-
-    while (bounds.outWidth / (sample * 2) >= reqPx &&
-        bounds.outHeight / (sample * 2) >= reqPx
-    ) {
-        sample *= 2
-    }
-
-    val options = BitmapFactory.Options().apply {
-        inSampleSize = sample
-    }
-
-    return contentResolver.openInputStream(uri)?.use {
-        BitmapFactory.decodeStream(it, null, options)
-    }
-}
-
-internal fun MainActivity.albumArt(e: Entry): Bitmap? {
-    if (e.albumId <= 0) return null
-
-    val artUri = ContentUris.withAppendedId(
-        Uri.parse("content://media/external/audio/albumart"),
-        e.albumId
-    )
-
-    return try {
-        if (Build.VERSION.SDK_INT >= 29) {
-            contentResolver.loadThumbnail(artUri, Size(384, 384), null)
-        } else {
-            decodeSampled(artUri, 384)
-        }
-    } catch (_: Exception) {
-        try {
-            decodeSampled(artUri, 384)
-        } catch (_: Exception) {
-            null
-        }
-    }
-}
-
-@Suppress("DEPRECATION")
-internal fun MainActivity.loadThumb(e: Entry): Bitmap? {
-    val key = e.item.uri.toString()
-
-    thumbs.get(key)?.let {
-        return it
-    }
-
-    var bmp: Bitmap? = null
-
-    try {
-        if (Build.VERSION.SDK_INT >= 29) {
-            // Real thumbnail for photos/videos; album art for audio.
-            bmp = try {
-                contentResolver.loadThumbnail(
-                    e.item.uri,
-                    Size(384, 384),
-                    null
-                )
-            } catch (_: Exception) {
-                null
-            }
-
-            if (bmp == null && e.kind == 2) {
-                bmp = albumArt(e)
-            }
-        } else if (e.kind == 0) {
-            bmp = MediaStore.Images.Thumbnails.getThumbnail(
-                contentResolver,
-                e.mediaId,
-                MediaStore.Images.Thumbnails.MINI_KIND,
-                null
-            )
-        } else if (e.kind == 1) {
-            bmp = MediaStore.Video.Thumbnails.getThumbnail(
-                contentResolver,
-                e.mediaId,
-                MediaStore.Video.Thumbnails.MINI_KIND,
-                null
-            )
-        } else if (e.kind == 2) {
-            bmp = albumArt(e)
-        }
-    } catch (_: Exception) {
-    }
-
-    if (bmp != null) {
-        thumbs.put(key, bmp)
-    }
-
-    return bmp
-}
-
-internal fun MainActivity.docColor(ext: String): String =
-    when (ext) {
-        "PDF" -> "#FFE0D6"
-        "DOC", "DOCX", "TXT", "RTF", "ODT" -> "#FFF0EA"
-        "XLS", "XLSX", "CSV", "ODS" -> "#FFE7DE"
-        "PPT", "PPTX", "ODP" -> "#FFF0EA"
-        "ZIP", "RAR", "7Z" -> "#FFE7DE"
-        else -> "#FFE7DE"
-    }
-
-internal fun MainActivity.glyphFor(e: Entry): String =
-    when (e.kind) {
-        0 -> "🖼"
-        1 -> "🎬"
-        2 -> "🎵"
-        3 -> "📄"
-        4 -> "🤖"
-        else -> "📁"
-    }

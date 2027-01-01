@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
     android:layout_width="match_parent"
     android:layout_height="wrap_content"
     android:layout_marginBottom="10dp"
@@ -67,22 +68,20 @@
             android:paddingTop="5dp"
             android:paddingEnd="10dp"
             android:paddingBottom="5dp"
-            android:text="↑ Sent"
+            android:text="Sent"
             android:textColor="#B23E24"
             android:textSize="11sp"
             android:textStyle="bold" />
 
-        <TextView
-            android:id="@+id/txtHistoryCheck"
+        <com.habibitservice.myshare.AppIconView
+            android:id="@+id/iconHistoryCheck"
             android:layout_width="21dp"
             android:layout_height="21dp"
             android:layout_marginTop="7dp"
             android:background="@drawable/bg_check_badge"
-            android:gravity="center"
-            android:text="✓"
-            android:textColor="@color/primary_deep"
-            android:textSize="12sp"
-            android:textStyle="bold" />
+            android:padding="4dp"
+            app:icon="check"
+            app:iconColor="@color/primary_deep" />
 
     </LinearLayout>
 

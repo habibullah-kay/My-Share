@@ -21,7 +21,7 @@ import java.util.Locale
 // UI render throttle: progress callbacks may arrive far more often
 // than the screen needs; rendering is capped so it never throttles
 // the transfer itself.
-private var lastUiRenderMs = 0L
+internal var lastUiRenderMs = 0L
 
 // ---------- General helpers ----------
 
@@ -51,6 +51,7 @@ internal fun MainActivity.clearRefs() {
     tPause = null
 
     selectReload = null
+    audioReload = null
     selectRefresh = null
     selectBack = null
     deviceRefresh = null
@@ -113,20 +114,7 @@ internal fun MainActivity.refreshHome() {
     // user's request); status lives on the radar/transfer screens.
 }
 
-internal fun fileGlyph(name: String): String {
-    val ext = name.substringAfterLast('.', "").lowercase()
-
-    return when (ext) {
-        "jpg", "jpeg", "png", "gif", "webp", "bmp", "heic" -> "🖼"
-        "mp4", "mkv", "avi", "mov", "3gp", "webm" -> "🎬"
-        "mp3", "wav", "m4a", "aac", "ogg", "flac", "opus" -> "🎵"
-        "apk" -> "🤖"
-        "zip", "rar", "7z" -> "🗜"
-        "xls", "xlsx", "csv" -> "📊"
-        "ppt", "pptx" -> "📽"
-        else -> "📄"
-    }
-}
+// File-type icons live in AppIcons.kt: fileIcon(name).
 
 // ---------- Home ----------
 
@@ -163,10 +151,6 @@ internal fun MainActivity.showHome() {
         scanQr()
     }
 
-    v.findViewById<View>(R.id.btnSettings).setOnClickListener {
-        showSettings()
-    }
-
     v.findViewById<View>(R.id.btnSeeAllHistory).setOnClickListener {
         showHistory()
     }
@@ -185,7 +169,7 @@ internal fun MainActivity.showHome() {
             R.layout.item_history, historyList, false
         )
         bindHistoryRow(row, record)
-        row.setOnClickListener { showHistory() }
+        row.setOnClickListener { openHistoryRecord(record) }
         historyList.addView(row)
     }
 
@@ -196,7 +180,7 @@ internal fun MainActivity.showHome() {
 
     bindAdBanner(v)
 
-    setScreen("home", v)
+    setScreen("home", withBottomBar(v, "home"))
     applyStatus()
 }
 
@@ -237,13 +221,15 @@ internal fun MainActivity.bindHistoryRow(
     val direction =
         row.findViewById<TextView>(R.id.txtHistoryDirection)
     if (record.sent) {
-        direction.text = "↑ Sent"
+        direction.text = "Sent"
+        direction.setAppIconStart(AppIcon.ARROW_UP, 12, "#B23E24")
         direction.setBackgroundResource(R.drawable.bg_pill_sent)
         direction.setTextColor(
             android.graphics.Color.parseColor("#B23E24")
         )
     } else {
-        direction.text = "↓ Received"
+        direction.text = "Received"
+        direction.setAppIconStart(AppIcon.ARROW_DOWN, 12, "#FFFFFF")
         direction.setBackgroundResource(R.drawable.bg_pill_received)
         direction.setTextColor(
             android.graphics.Color.WHITE
@@ -297,7 +283,9 @@ internal fun MainActivity.showSettings() {
         showCrashLog()
     }
 
-    setScreen("settings", v)
+    bindExtraSettings(v)
+
+    setScreen("settings", withBottomBar(v, "menu"))
 }
 
 internal fun MainActivity.showHistory() {
@@ -334,6 +322,9 @@ internal fun MainActivity.showHistory() {
     }
 
     list.adapter = adapter
+    list.setOnItemClickListener { _, _, position, _ ->
+        records.getOrNull(position)?.let { openHistoryRecord(it) }
+    }
 
     fun refresh() {
         records = readHistory()
@@ -411,7 +402,38 @@ internal fun MainActivity.showRadar() {
     v.findViewById<View>(R.id.qrCard).visibility = View.VISIBLE
     qrImage = v.findViewById(R.id.imgQr)
 
+    // Height-aware fit (preview31): fixed parts (header,
+    // title, name pill, card padding/label, margins,
+    // Cancel) take about 410dp; radar 200 + QR 232 = 432.
+    // Shrink both together, keeping ratio, so the whole
+    // receive page fits one screen with no scrolling on
+    // short phones too. Width caps the QR card as well.
+    val heightDp = resources.displayMetrics.heightPixels /
+        resources.displayMetrics.density
+    val widthDp = resources.displayMetrics.widthPixels /
+        resources.displayMetrics.density
+    val fitScale = minOf(
+        ((heightDp - 410f) / 432f),
+        (widthDp - 76f) / 232f
+    ).coerceIn(0.45f, 1f)
+    v.findViewById<View>(R.id.radarContainer)?.layoutParams =
+        LinearLayout.LayoutParams(
+            dp((200f * fitScale).toInt()),
+            dp((200f * fitScale).toInt())
+        ).apply {
+            gravity = android.view.Gravity.CENTER_HORIZONTAL
+            topMargin = dp(14)
+        }
+    qrImage?.layoutParams = LinearLayout.LayoutParams(
+        dp((232f * fitScale).toInt()),
+        dp((232f * fitScale).toInt())
+    )
+    if (fitScale < 0.85f) {
+        (radarSub as? TextView)?.textSize = 22f
+    }
 
+
+    // Receive Cancel is text only (no cross icon, user's call).
     v.findViewById<View>(R.id.btnRadarCancel).setOnClickListener {
         cancelAll()
     }
@@ -521,6 +543,9 @@ internal fun MainActivity.showDevices() {
         withPermissions { discover() }
     }
 
+    v.findViewById<TextView>(R.id.btnDevicesScanQr).apply {
+        setAppIconStart(AppIcon.CAMERA, 19, "#FFFFFF")
+    }
     v.findViewById<View>(R.id.btnDevicesScanQr).setOnClickListener {
         scanQr()
     }
@@ -531,9 +556,9 @@ internal fun MainActivity.showDevices() {
 }
 
 internal fun MainActivity.cancelAll() {
+    role = 0
     fullReset()
     clearPairing()
-    role = 0
     lastMessage = ""
     showHome()
 }
@@ -551,454 +576,3 @@ internal fun MainActivity.confirmCancel() {
         .setNegativeButton("No", null)
         .show()
 }
-
-// ---------- Transfer screen ----------
-
-internal fun MainActivity.beginTransfer(sending: Boolean) {
-    clearRefs()
-
-    val v = inflateScreen(R.layout.activity_transfer)
-
-    tTitle = v.findViewById(R.id.txtTransferTitle)
-    tNote = v.findViewById(R.id.txtTransferSubtitle)
-    tStatus = v.findViewById(R.id.txtTransferStatus)
-    tCurrentPercent = v.findViewById(R.id.txtCurrentFilePercent)
-    tOverallPercent = v.findViewById(R.id.txtOverallPercent)
-    tGaugeCurrent = v.findViewById(R.id.gaugeCurrentFile)
-    tGaugeOverall = v.findViewById(R.id.gaugeAllFiles)
-    tCurrentSpeed = v.findViewById(R.id.txtCurrentSpeed)
-    tCurrentEta = v.findViewById(R.id.txtCurrentEta)
-    tCurrentSize = v.findViewById(R.id.txtCurrentSize)
-    tOverallSpeed = v.findViewById(R.id.txtOverallSpeed)
-    tOverallEta = v.findViewById(R.id.txtOverallEta)
-    tOverallSize = v.findViewById(R.id.txtOverallSize)
-    tQueueList = v.findViewById(R.id.queueList)
-    renderedQueueVersion = -1
-    queueRowViews.clear()
-
-    tTitle?.text = if (sending) "Sending files" else "Waiting for files"
-    tStatus?.text = if (sending) "Sending" else "Waiting"
-
-    // Foreground service + session: transfer survives minimising,
-    // screen off and activity recreation from here on.
-    startTransferSession(sending)
-    maybeBatteryWarning()
-
-    tPause = v.findViewById(R.id.btnPauseTransfer)
-    tPause?.setOnClickListener {
-        if (TransferSession.paused) {
-            TransferSession.requestResume()
-        } else {
-            TransferSession.requestPause()
-        }
-        refreshPauseButton()
-        refreshTransferUi(sending, force = true)
-    }
-    refreshPauseButton()
-
-    v.findViewById<View>(R.id.btnCancelTransfer).setOnClickListener {
-        if (TransferSession.active) {
-            AlertDialog.Builder(this)
-                .setTitle("Cancel transfer?")
-                .setMessage(
-                    "The current transfer will stop. In Wi-Fi Direct mode " +
-                        "the partial file is kept, so sending again continues " +
-                        "where it stopped."
-                )
-                .setPositiveButton("Cancel transfer") { _, _ ->
-                    TransferSession.requestCancel()
-                }
-                .setNegativeButton("Keep going", null)
-                .show()
-        } else {
-            confirmCancel()
-        }
-    }
-
-    setScreen("transfer", v)
-    applyStatus()
-    refreshTransferUi(sending, force = true)
-}
-
-/**
- * Reports logical progress of the running file. The queue totals were
- * declared separately (sender queue / receiver manifest), so this
- * only advances the current-file level; TransferSession derives the
- * overall level from completed files plus this file.
- */
-internal fun MainActivity.updateTransfer(
-    sending: Boolean,
-    name: String,
-    currentDone: Long,
-    currentTotal: Long,
-    speed: Double,
-    currentKey: String,
-    queueIndex: Int = -1
-) {
-    // Session first (notification + rebind read from here), then UI.
-    TransferSession.updateCurrent(
-        name, currentDone, currentTotal, speed, currentKey, queueIndex
-    )
-    refreshTransferUi(sending)
-}
-
-/** Marks the running file complete and renders immediately. */
-internal fun MainActivity.completeTransferFile(
-    sending: Boolean,
-    skipped: Boolean = false
-) {
-    TransferSession.markCurrentComplete(skipped)
-    refreshTransferUi(sending, force = true)
-}
-
-private fun gaugeEtaText(
-    remainingBytes: Long,
-    speedMbps: Double,
-    finished: Boolean,
-    held: Boolean
-): String {
-    if (finished || remainingBytes <= 0L) return "0s left"
-    if (held || speedMbps <= 0.05) return "—"
-    val seconds = kotlin.math.ceil(
-        remainingBytes / 1048576.0 / speedMbps
-    ).toLong().coerceAtLeast(1L)
-    return when {
-        seconds < 60L -> "${seconds}s left"
-        seconds < 3600L ->
-            "${seconds / 60L}m ${seconds % 60L}s left"
-        else -> "${seconds / 3600L}h ${(seconds % 3600L) / 60L}m left"
-    }
-}
-
-private fun gaugeSizeText(bytes: Long): String = when {
-    bytes >= 1073741824L ->
-        String.format(Locale.US, "%.2f GB", bytes / 1073741824.0)
-    bytes >= 104857600L ->
-        String.format(Locale.US, "%.0f MB", bytes / 1048576.0)
-    bytes >= 1048576L ->
-        String.format(Locale.US, "%.1f MB", bytes / 1048576.0)
-    bytes > 0L -> "${bytes / 1024L} KB"
-    else -> "0 MB"
-}
-
-private fun gaugeSizeLine(done: Long, total: Long): String {
-    val safeDone = if (total > 0L) done.coerceIn(0L, total) else 0L
-    val totalText = if (total > 0L) gaugeSizeText(total) else "—"
-    return "${gaugeSizeText(safeDone)} / $totalText"
-}
-
-internal fun MainActivity.refreshTransferUi(
-    sending: Boolean,
-    force: Boolean = false
-) {
-    val nowMs = android.os.SystemClock.elapsedRealtime()
-    val finishedNow = TransferSession.queueComplete ||
-        TransferSession.state == TransferSession.State.DONE
-    if (!force && !finishedNow && nowMs - lastUiRenderMs < 150) return
-    lastUiRenderMs = nowMs
-
-    runOnUiThread {
-        val session = TransferSession
-        val overallPercent = session.percent()
-        val currentPercent = session.currentPercent()
-        val finished = session.queueComplete ||
-            session.state == TransferSession.State.DONE
-
-        // Two half-circle gauges: current file (left) and
-        // all files overall (right), per the confirmed mockup.
-        tGaugeCurrent?.percent = currentPercent
-        tCurrentPercent?.text = "$currentPercent%"
-        tGaugeOverall?.percent = overallPercent
-        tOverallPercent?.text = "$overallPercent%"
-
-        // Speed, time remaining and sizes live in the gauge itself,
-        // under the percent. Both cards use the same EMA-smoothed wire
-        // speed; the remaining byte counts are the same logical
-        // counts behind the percents, so delta-matched bytes and
-        // dedup-skipped files stay consistent with the gauges.
-        val stopped = session.state == TransferSession.State.FAILED ||
-            session.state == TransferSession.State.CANCELLED
-        val speedText = when {
-            finished -> "Done"
-            session.paused -> "Paused"
-            stopped -> "Stopped"
-            else -> String.format(
-                Locale.US, "%.1f MB/s", session.speedMbps
-            )
-        }
-        tCurrentSpeed?.text = speedText
-        tOverallSpeed?.text = speedText
-        tCurrentEta?.text = gaugeEtaText(
-            session.currentBytesTotal - session.currentBytesDone,
-            session.speedMbps,
-            finished,
-            session.paused || stopped
-        )
-        tOverallEta?.text = gaugeEtaText(
-            session.overallBytesTotal - session.overallBytesDone,
-            session.speedMbps,
-            finished,
-            session.paused || stopped
-        )
-        tCurrentSize?.text = gaugeSizeLine(
-            session.currentBytesDone, session.currentBytesTotal
-        )
-        tOverallSize?.text = gaugeSizeLine(
-            session.overallBytesDone, session.overallBytesTotal
-        )
-
-        // The subtitle now carries status messages only; speed and
-        // ETA are in the gauges above, not duplicated here.
-        if (lastMessage.isEmpty()) {
-            tNote?.text = if (finished) {
-                "All files are done"
-            } else {
-                "Keep the devices connected"
-            }
-        }
-
-        tTitle?.text = when {
-            finished -> "✅ Completed"
-            sending -> "Sending files"
-            session.state == TransferSession.State.WAITING &&
-                session.totalFiles == 0 -> "Waiting for files"
-            else -> "Receiving files"
-        }
-
-        tStatus?.text = when {
-            finished -> "Done"
-            session.paused -> "Paused"
-            session.state == TransferSession.State.RECONNECTING ->
-                "Reconnecting"
-            session.state == TransferSession.State.WAITING -> "Waiting"
-            sending -> "Sending"
-            else -> "Receiving"
-        }
-
-        renderQueueList()
-        refreshPauseButton()
-    }
-}
-
-// ---------- Queue list ----------
-//
-// The full queue under the progress readouts. Pending files are
-// faded, the running file carries its own progress bar and percent
-// on its row, completed files show a check, and pending/running
-// rows have a cross to remove that one file. The list is rebuilt
-// only when queue membership/status changes (queueVersion); each
-// progress tick updates just the running row.
-
-// 0 = image, 1 = video, -1 = anything else (type tile).
-private fun queueMediaKind(name: String): Int =
-    when (name.substringAfterLast('.', "").lowercase(Locale.US)) {
-        "jpg", "jpeg", "png", "gif", "webp", "bmp", "heic", "heif" -> 0
-        "mp4", "mkv", "mov", "avi", "webm", "3gp", "m4v" -> 1
-        else -> -1
-    }
-
-private fun queueTypeLabel(name: String): String {
-    val ext = name.substringAfterLast('.', "")
-        .uppercase(Locale.US)
-        .filter { it.isLetterOrDigit() }
-    return if (ext.isEmpty()) "FILE" else ext.take(4)
-}
-
-private fun MainActivity.renderQueueList() {
-    val container = tQueueList ?: return
-    val session = TransferSession
-
-    if (renderedQueueVersion == session.queueVersion) {
-        updateRunningQueueRow()
-        return
-    }
-    renderedQueueVersion = session.queueVersion
-    container.removeAllViews()
-    queueRowViews.clear()
-
-    if (session.queueItems.isEmpty()) {
-        container.addView(TextView(this).apply {
-            text = "Files will appear here"
-            textSize = 14f
-            setTextColor(getColor(R.color.text_secondary))
-            alpha = 0.6f
-            setPadding(dp(4), dp(8), dp(4), dp(8))
-        })
-        return
-    }
-
-    for (item in session.queueItems) {
-        val row = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setBackgroundResource(
-                if (item.status == TransferSession.QueueStatus.RUNNING) {
-                    R.drawable.bg_card_selected
-                } else {
-                    R.drawable.bg_card
-                }
-            )
-            elevation = dp(1).toFloat()
-            setPadding(dp(14), dp(12), dp(14), dp(12))
-            alpha = when (item.status) {
-                TransferSession.QueueStatus.PENDING -> 0.45f
-                TransferSession.QueueStatus.REMOVED -> 0.35f
-                else -> 1f
-            }
-            layoutParams = LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT
-            ).apply { bottomMargin = dp(10) }
-        }
-
-        val top = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-        }
-
-        // Row tile: real image/video thumbnail where available
-        // (sender side, matched from the picked items), otherwise
-        // the coral type tile. Loading reuses the existing
-        // thumbnail cache/pool and never blocks the UI tick.
-        val tile = FrameLayout(this).apply {
-            layoutParams = LinearLayout.LayoutParams(dp(46), dp(46))
-        }
-        val tileLabel = TextView(this).apply {
-            text = queueTypeLabel(item.name)
-            textSize = 11f
-            setTypeface(typeface, android.graphics.Typeface.BOLD)
-            gravity = Gravity.CENTER
-            setTextColor(getColor(R.color.primary_dark))
-            setBackgroundResource(R.drawable.bg_icon_container)
-            layoutParams = FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.MATCH_PARENT
-            )
-        }
-        val tileImage = ImageView(this).apply {
-            scaleType = ImageView.ScaleType.CENTER_CROP
-            contentDescription = "File preview"
-            layoutParams = FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.MATCH_PARENT
-            )
-        }
-        tile.addView(tileLabel)
-        tile.addView(tileImage)
-        roundClip(tileImage, 14)
-        val mediaKind = queueMediaKind(item.name)
-        if (session.sending && mediaKind >= 0) {
-            val source = items.firstOrNull {
-                it.name == item.name && it.size == item.size
-            } ?: picked.values.firstOrNull {
-                it.name == item.name && it.size == item.size
-            }
-            if (source != null) {
-                bindThumb(
-                    tileImage,
-                    Entry(source, "", mediaKind),
-                    tileLabel,
-                    queueTypeLabel(item.name)
-                )
-            }
-        }
-        top.addView(tile)
-
-        val middle = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            layoutParams = LinearLayout.LayoutParams(
-                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f
-            ).apply {
-                marginStart = dp(12)
-                marginEnd = dp(8)
-            }
-        }
-        middle.addView(TextView(this).apply {
-            text = item.name
-            textSize = 15f
-            setTypeface(typeface, android.graphics.Typeface.BOLD)
-            setTextColor(getColor(R.color.text_primary))
-            maxLines = 1
-            ellipsize = android.text.TextUtils.TruncateAt.MIDDLE
-        })
-        val statusText = when (item.status) {
-            TransferSession.QueueStatus.PENDING -> "Pending"
-            TransferSession.QueueStatus.RUNNING -> "Running"
-            TransferSession.QueueStatus.DONE -> "Done"
-            TransferSession.QueueStatus.SKIPPED -> "Skipped"
-            TransferSession.QueueStatus.REMOVED -> "Removed"
-        }
-        middle.addView(TextView(this).apply {
-            text = "${sizeText(item.size)} • $statusText"
-            textSize = 13f
-            setTextColor(getColor(R.color.text_secondary))
-        })
-        top.addView(middle)
-
-        val percent = when {
-            item.status == TransferSession.QueueStatus.DONE ||
-                item.status == TransferSession.QueueStatus.SKIPPED -> 100
-            item.size > 0 ->
-                (item.doneBytes * 100 / item.size).toInt()
-                    .coerceIn(0, 100)
-            else -> 0
-        }
-        top.addView(TextView(this).apply {
-            tag = "percent"
-            text = when (item.status) {
-                TransferSession.QueueStatus.DONE -> "✓ 100%"
-                TransferSession.QueueStatus.SKIPPED -> "✓ Skipped"
-                TransferSession.QueueStatus.REMOVED -> "Removed"
-                else -> "$percent%"
-            }
-            textSize = 14f
-            setTypeface(typeface, android.graphics.Typeface.BOLD)
-            setTextColor(getColor(R.color.primary_dark))
-        })
-
-        if (item.status == TransferSession.QueueStatus.PENDING ||
-            item.status == TransferSession.QueueStatus.RUNNING
-        ) {
-            val index = item.index
-            top.addView(Button(this).apply {
-                text = "×"
-                textSize = 20f
-                contentDescription = "Remove file"
-                setTextColor(getColor(R.color.primary_dark))
-                setBackgroundResource(R.drawable.bg_icon_container)
-                minWidth = 0
-                minimumWidth = 0
-                setPadding(0, 0, 0, 0)
-                layoutParams = LinearLayout.LayoutParams(dp(40), dp(40))
-                    .apply { marginStart = dp(10) }
-                setOnClickListener { removeQueueItem(index) }
-            })
-        }
-
-        row.addView(top)
-        row.addView(ProgressBar(
-            this, null, android.R.attr.progressBarStyleHorizontal
-        ).apply {
-            tag = "progress"
-            max = 100
-            progress = percent
-            progressDrawable = getDrawable(R.drawable.progress_bar)
-            layoutParams = LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, dp(7)
-            ).apply { topMargin = dp(10) }
-        })
-
-        container.addView(row)
-        queueRowViews[item.index] = row
-    }
-}
-
-private fun MainActivity.updateRunningQueueRow() {
-    val session = TransferSession
-    val row = queueRowViews[session.currentQueueIndex] ?: return
-    val percent = session.currentPercent()
-    (row.findViewWithTag<View>("progress") as? ProgressBar)?.progress =
-        percent
-    (row.findViewWithTag<View>("percent") as? TextView)?.text =
-        "$percent%"
-}
-

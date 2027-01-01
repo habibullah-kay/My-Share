@@ -72,11 +72,9 @@ internal fun MainActivity.pill(
 }
 
 internal fun MainActivity.iconButton(
-    glyph: String,
+    icon: AppIcon,
     action: () -> Unit
-): TextView = tv(glyph, 20f, "#FFFFFF").apply {
-    gravity = Gravity.CENTER
-    background = solid("#2EFFFFFF", 16, "#40FFFFFF", 1)
+): AppIconView = appIconView(this, icon, 44, "#FFFFFF", insetDp = 4).apply {
     layoutParams = LinearLayout.LayoutParams(dp(44), dp(44)).apply {
         leftMargin = dp(8)
     }

@@ -1,0 +1,41 @@
+My Share - third-party notices
+==============================
+
+LocalSend (concept adaptation, no code copied)
+----------------------------------------------
+Project: LocalSend
+Source:  https://github.com/localsend/localsend
+Commit examined: c9c3e3fc01fbf96a835838b067a30f51787344bc (2026-12-14)
+License: Apache License, Version 2.0
+         http://www.apache.org/licenses/LICENSE-2.0
+
+What was adapted, in My Share's own implementation:
+  * LAN discovery by UDP multicast announce of a small
+    JSON device-info object (alias, protocol version,
+    device model/type, fingerprint, listen port,
+    protocol), with a short announcement burst.
+  * Device-info / fingerprint identity exchanged between
+    peers.
+  * Session semantics for a transfer: receiver accept /
+    decline status, a session id issued on accept, one
+    token per accepted file, optional whole-file SHA-256
+    in the manifest, and an explicit cancel for the
+    session instead of only dropping the connection.
+
+No LocalSend source code, assets, or text were copied into
+My Share, and My Share is not wire-compatible with the
+LocalSend app: the announce uses My Share's own protocol
+name and port, and the transfer runs over My Share's
+existing QR / Wi-Fi Direct binary protocol (MSCPP2).
+LocalSend's HTTP(S) REST API, TLS certificate handling,
+web download, and PIN flow were not taken.
+
+Apache License 2.0 notice: LocalSend is licensed under
+the Apache License, Version 2.0. You may obtain a copy of
+the License at http://www.apache.org/licenses/LICENSE-2.0
+Unless required by applicable law or agreed to in writing,
+software distributed under the License is distributed on
+an "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+KIND, either express or implied. See the License for the
+specific language governing permissions and limitations
+under the License.

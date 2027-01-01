@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
     android:background="@color/background"
@@ -231,13 +232,13 @@
         android:orientation="vertical"
         android:visibility="gone">
 
-        <TextView
+        <com.habibitservice.myshare.AppIconView
             android:layout_width="104dp"
             android:layout_height="104dp"
-            android:background="@drawable/bg_circle_soft"
-            android:gravity="center"
-            android:text="📂"
-            android:textSize="50sp" />
+                        android:contentDescription="No files"
+            android:padding="8dp"
+            app:icon="folder"
+            app:iconColor="@color/primary_dark" />
 
         <TextView
             android:layout_width="wrap_content"
@@ -277,7 +278,7 @@
             android:layout_height="52dp"
             android:background="@drawable/bg_chip_selected"
             android:elevation="2dp"
-            android:text="Send  ➜"
+            android:text="Send"
             android:textAllCaps="false"
             android:textColor="@color/primary_deep"
             android:textSize="15sp"

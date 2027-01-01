@@ -8,7 +8,6 @@ import android.graphics.Outline
 import android.graphics.Typeface
 import android.text.Editable
 import android.text.TextWatcher
-import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
 import android.view.ViewOutlineProvider
@@ -48,7 +47,7 @@ internal fun MainActivity.openSelect() {
     }
 }
 
-private fun View.setBackgroundKeepingPadding(res: Int) {
+internal fun View.setBackgroundKeepingPadding(res: Int) {
     val l = paddingLeft
     val t = paddingTop
     val r = paddingRight
@@ -124,8 +123,55 @@ internal fun MainActivity.bindThumb(
     }
 }
 
-private fun bindCheck(check: TextView, selected: Boolean) {
-    check.text = if (selected) "✓" else ""
+// Same as bindThumb, with a drawn AppIcon placeholder.
+// (bindThumb above stays for the player screens' TextView
+// placeholders until they switch to AppIconView.)
+internal fun MainActivity.bindThumbIcon(
+    img: ImageView,
+    e: Entry,
+    placeholder: AppIconView?,
+    icon: AppIcon,
+    keepPlaceholder: Boolean = false,
+    color: String = ICON_CORAL_DARK
+) {
+    val key = e.item.uri.toString()
+    img.tag = key
+    img.animate().cancel()
+    img.alpha = 1f
+    val cached = thumbs.get(key)
+    if (cached != null) {
+        img.setImageBitmap(cached)
+        placeholder?.apply {
+            setIcon(icon, color)
+            visibility = if (keepPlaceholder) View.VISIBLE else View.GONE
+        }
+        return
+    }
+    img.setImageDrawable(null)
+    placeholder?.apply {
+        visibility = View.VISIBLE
+        setIcon(icon, color)
+    }
+    pool.execute {
+        if (img.tag != key) return@execute
+        val bitmap = loadThumb(e) ?: return@execute
+        runOnUiThread {
+            if (img.tag == key) {
+                img.alpha = 0f
+                img.setImageBitmap(bitmap)
+                img.animate().alpha(1f).setDuration(180).start()
+                if (!keepPlaceholder) {
+                    placeholder?.visibility = View.GONE
+                }
+            }
+        }
+    }
+}
+
+private fun bindCheck(check: AppIconView, selected: Boolean) {
+    check.setIcon(
+        AppIcon.CHECK, if (selected) "#FFFFFF" else "#00FFFFFF"
+    )
     check.setBackgroundResource(
         if (selected) {
             R.drawable.bg_check_circle_on
@@ -140,10 +186,11 @@ internal fun MainActivity.bindFileRow(row: View, e: Entry, selected: Boolean) {
 
     val img = row.findViewById<ImageView>(R.id.imgFileThumbnail)
     val icon = row.findViewById<TextView>(R.id.txtFileIcon)
+    val glyph = row.findViewById<AppIconView>(R.id.iconFileGlyph)
     val badge = row.findViewById<TextView>(R.id.txtFileBadge)
     val nameView = row.findViewById<TextView>(R.id.txtFileName)
     val detailView = row.findViewById<TextView>(R.id.txtFileDetails)
-    val check = row.findViewById<TextView>(R.id.checkFileSelected)
+    val check = row.findViewById<AppIconView>(R.id.checkFileSelected)
 
     nameView.text = if (e.kind == 2 && e.title.isNotEmpty()) {
         e.title
@@ -167,20 +214,23 @@ internal fun MainActivity.bindFileRow(row: View, e: Entry, selected: Boolean) {
 
     icon.background = null
     icon.setTextColor(Color.parseColor("#C85035"))
-    icon.textSize = 24f
-    icon.setTypeface(icon.typeface, Typeface.NORMAL)
     icon.visibility = View.GONE
+    glyph.background = null
+    glyph.setPadding(dp(2), dp(2), dp(2), dp(2))
+    glyph.visibility = View.GONE
 
     badge.visibility = View.GONE
 
     when (e.kind) {
-        0 -> bindThumb(img, e, icon, "🖼")
+        0 -> bindThumbIcon(img, e, glyph, AppIcon.IMAGE)
 
         1 -> {
-            icon.setBackgroundResource(R.drawable.bg_play_circle)
-            icon.setTextColor(Color.WHITE)
-            icon.textSize = 15f
-            bindThumb(img, e, icon, "▶", keepPlaceholder = true)
+            glyph.setBackgroundResource(R.drawable.bg_play_circle)
+            glyph.setPadding(dp(10), dp(10), dp(10), dp(10))
+            bindThumbIcon(
+                img, e, glyph, AppIcon.PLAY,
+                keepPlaceholder = true, color = "#FFFFFF"
+            )
 
             if (e.durationMs > 0) {
                 badge.visibility = View.VISIBLE
@@ -188,11 +238,7 @@ internal fun MainActivity.bindFileRow(row: View, e: Entry, selected: Boolean) {
             }
         }
 
-        2 -> {
-            icon.setTextColor(Color.parseColor("#7A625B"))
-            icon.textSize = 26f
-            bindThumb(img, e, icon, "♪")
-        }
+        2 -> bindThumbIcon(img, e, glyph, AppIcon.MUSIC)
 
         4 -> {
             img.tag = e.item.uri.toString()
@@ -205,8 +251,8 @@ internal fun MainActivity.bindFileRow(row: View, e: Entry, selected: Boolean) {
                     packageManager.getApplicationIcon(e.pkg ?: "")
                 )
             } catch (_: Exception) {
-                icon.visibility = View.VISIBLE
-                icon.text = "🤖"
+                glyph.visibility = View.VISIBLE
+                glyph.setIcon(AppIcon.APP)
             }
         }
 
@@ -215,18 +261,25 @@ internal fun MainActivity.bindFileRow(row: View, e: Entry, selected: Boolean) {
             img.setImageDrawable(null)
             img.background = solid(docColor(ext), 16, "#FFD8CA", 1)
 
-            icon.visibility = View.VISIBLE
-            icon.text = if (ext.isEmpty()) "📄" else ext
-            icon.textSize = if (ext.length <= 3) 14f else 11f
-            icon.setTypeface(icon.typeface, Typeface.BOLD)
-            icon.letterSpacing = 0.08f
+            if (ext.isEmpty()) {
+                glyph.visibility = View.VISIBLE
+                glyph.setIcon(AppIcon.DOCUMENT)
+            } else {
+                // Extension label (PDF, DOCX...) is text, not
+                // an icon, so it stays as text.
+                icon.visibility = View.VISIBLE
+                icon.text = ext
+                icon.textSize = if (ext.length <= 3) 14f else 11f
+                icon.setTypeface(icon.typeface, Typeface.BOLD)
+                icon.letterSpacing = 0.08f
+            }
         }
 
         else -> {
             img.tag = e.item.uri.toString()
             img.setImageDrawable(null)
-            icon.visibility = View.VISIBLE
-            icon.text = fileGlyph(e.item.name)
+            glyph.visibility = View.VISIBLE
+            glyph.setIcon(fileIcon(e.item.name))
         }
     }
 
@@ -238,10 +291,10 @@ internal fun MainActivity.bindFileRow(row: View, e: Entry, selected: Boolean) {
 internal fun MainActivity.bindGridCell(cell: View, e: Entry, selected: Boolean) {
     val tile = cell.findViewById<View>(R.id.tileGrid)
     val img = cell.findViewById<ImageView>(R.id.imgGridThumb)
-    val glyph = cell.findViewById<TextView>(R.id.txtGridGlyph)
+    val glyph = cell.findViewById<AppIconView>(R.id.iconGridGlyph)
     val dim = cell.findViewById<View>(R.id.viewGridDim)
     val label = cell.findViewById<TextView>(R.id.txtGridLabel)
-    val check = cell.findViewById<TextView>(R.id.txtGridCheck)
+    val check = cell.findViewById<AppIconView>(R.id.iconGridCheck)
 
     tile.setBackgroundResource(
         if (selected) R.drawable.bg_tile_selected else R.drawable.bg_tile
@@ -249,20 +302,22 @@ internal fun MainActivity.bindGridCell(cell: View, e: Entry, selected: Boolean) 
 
     roundClip(img, 14)
 
-    bindThumb(
-        img,
-        e,
-        glyph,
-        if (e.kind == 1) "🎬" else "🖼"
+    bindThumbIcon(
+        img, e, glyph,
+        if (e.kind == 1) AppIcon.VIDEO else AppIcon.IMAGE
     )
 
     dim.visibility = if (selected) View.VISIBLE else View.GONE
     check.visibility = if (selected) View.VISIBLE else View.GONE
 
-    label.text = if (e.kind == 1 && e.durationMs > 0) {
-        "▶ ${durationText(e.durationMs)} • ${sizeText(e.item.size)}"
+    if (e.kind == 1 && e.durationMs > 0) {
+        label.text = "${durationText(e.durationMs)} • ${sizeText(e.item.size)}"
+        label.setAppIconStart(AppIcon.PLAY, 11, "#FFFFFF")
     } else {
-        sizeText(e.item.size)
+        label.text = sizeText(e.item.size)
+        label.setCompoundDrawablesRelativeWithIntrinsicBounds(
+            null, null, null, null
+        )
     }
 }
 
@@ -272,7 +327,7 @@ internal fun MainActivity.bindFolderRow(
     selectedCount: Int
 ) {
     val img = row.findViewById<ImageView>(R.id.imgFolderCover)
-    val glyph = row.findViewById<TextView>(R.id.txtFolderGlyph)
+    val glyph = row.findViewById<AppIconView>(R.id.iconFolderGlyph)
     val nameView = row.findViewById<TextView>(R.id.txtFolderName)
     val detailView = row.findViewById<TextView>(R.id.txtFolderDetails)
     val badge = row.findViewById<TextView>(R.id.txtFolderSelected)
@@ -310,7 +365,7 @@ internal fun MainActivity.bindFolderRow(
     val cover = folder.cover
 
     if (cover != null && cover.kind in 0..2) {
-        bindThumb(img, cover, glyph, "📁")
+        bindThumbIcon(img, cover, glyph, AppIcon.FOLDER)
     } else {
         // No media cover (documents only): clean folder mark.
         img.tag = "folder:${folder.key}"
@@ -325,7 +380,7 @@ internal fun MainActivity.bindFolderRow(
 internal fun MainActivity.flyToSend(
     from: View,
     bmp: Bitmap?,
-    glyph: String,
+    icon: AppIcon,
     target: View
 ) {
     val a = IntArray(2)
@@ -349,10 +404,10 @@ internal fun MainActivity.flyToSend(
         image.outlineProvider = ViewOutlineProvider.BACKGROUND
         image
     } else {
-        val text = tv(glyph, 26f, "#C85035")
-        text.gravity = Gravity.CENTER
-        text.background = solid("#FFE7DE", 16)
-        text
+        val view = appIconView(this, icon, 24, ICON_CORAL_DARK)
+        view.setPadding(dp(14), dp(14), dp(14), dp(14))
+        view.background = solid("#FFE7DE", 16)
+        view
     }
 
     val params = FrameLayout.LayoutParams(size, size)
@@ -388,432 +443,4 @@ internal fun MainActivity.flyToSend(
                 .start()
         }
         .start()
-}
-
-internal fun MainActivity.buildSelect() {
-    clearRefs()
-
-    val activity = this
-    val v = inflateScreen(R.layout.activity_file_select)
-
-    picked.clear()
-    for (x in items) {
-        picked[x.uri.toString()] = x
-    }
-
-    // Tabs: 0 Photos, 1 Videos, 2 Audio, 3 Documents, 4 Apps,
-    // 5 Folders. Selection (picked) is one shared set across
-    // every tab and every open folder.
-    var tab = 0
-    var generation = 0
-    var loading = true
-    var query = ""
-    var all: List<Entry> = emptyList()
-    var shown: List<Entry> = emptyList()
-    var folders: List<FolderInfo> = emptyList()
-    var foldersCache: List<FolderInfo>? = null
-    var openFolder: FolderInfo? = null
-
-    val catNames = arrayOf("Photos", "Videos", "Audio", "Documents", "Apps")
-
-    // Chip order on screen: Folders first so it is never hidden
-    // off the edge, then the categories.
-    val chips = listOf(
-        5 to v.findViewById<TextView>(R.id.catFolders),
-        0 to v.findViewById<TextView>(R.id.catImages),
-        1 to v.findViewById<TextView>(R.id.catVideos),
-        2 to v.findViewById<TextView>(R.id.catAudio),
-        3 to v.findViewById<TextView>(R.id.catDocuments),
-        4 to v.findViewById<TextView>(R.id.catApps)
-    )
-
-    val list = v.findViewById<ListView>(R.id.listFiles)
-    val grid = v.findViewById<GridView>(R.id.gridFiles)
-    val empty = v.findViewById<View>(R.id.layoutFilesEmpty)
-    val categoryTitle = v.findViewById<TextView>(R.id.txtFileCategoryTitle)
-    val selectAll = v.findViewById<TextView>(R.id.btnSelectAll)
-    val countText = v.findViewById<TextView>(R.id.txtSelectedCount)
-    val sizeTextView = v.findViewById<TextView>(R.id.txtSelectedSize)
-    val sendButton = v.findViewById<Button>(R.id.btnSendSelected)
-    val search = v.findViewById<EditText>(R.id.inputFileSearch)
-
-    fun folderListMode(): Boolean = tab == 5 && openFolder == null
-
-    fun gridMode(): Boolean =
-        !folderListMode() && all.isNotEmpty() &&
-            all.all { it.kind == 0 || it.kind == 1 }
-
-    fun selectedIn(folder: FolderInfo): Int =
-        folder.entries.count { picked.containsKey(it.item.uri.toString()) }
-
-    // List shows either folder rows or file rows; two view types
-    // keep the recycling pools separate.
-    val listAdapter = object : BaseAdapter() {
-
-        override fun getCount(): Int =
-            if (folderListMode()) folders.size else shown.size
-
-        override fun getItem(position: Int): Any =
-            if (folderListMode()) folders[position] else shown[position]
-
-        override fun getItemId(position: Int): Long = position.toLong()
-
-        override fun getViewTypeCount(): Int = 2
-
-        override fun getItemViewType(position: Int): Int =
-            if (folderListMode()) 1 else 0
-
-        override fun getView(
-            position: Int,
-            convertView: View?,
-            parent: ViewGroup?
-        ): View {
-            if (folderListMode()) {
-                val row = convertView
-                    ?: activity.layoutInflater.inflate(
-                        R.layout.item_folder, parent, false
-                    )
-
-                val folder = folders[position]
-                activity.bindFolderRow(row, folder, selectedIn(folder))
-                return row
-            }
-
-            val row = convertView
-                ?: activity.layoutInflater.inflate(
-                    R.layout.item_file, parent, false
-                )
-
-            val e = shown[position]
-            val selected = picked.containsKey(e.item.uri.toString())
-            activity.bindFileRow(row, e, selected)
-            row.setBackgroundKeepingPadding(
-                if (selected) R.drawable.bg_card_selected else R.drawable.bg_card
-            )
-            return row
-        }
-    }
-
-    val gridAdapter = object : BaseAdapter() {
-
-        override fun getCount(): Int = shown.size
-
-        override fun getItem(position: Int): Any = shown[position]
-
-        override fun getItemId(position: Int): Long = position.toLong()
-
-        override fun getView(
-            position: Int,
-            convertView: View?,
-            parent: ViewGroup?
-        ): View {
-            val cell = convertView
-                ?: activity.layoutInflater.inflate(
-                    R.layout.item_file_grid, parent, false
-                )
-
-            val e = shown[position]
-            val selected = picked.containsKey(e.item.uri.toString())
-            activity.bindGridCell(cell, e, selected)
-            return cell
-        }
-    }
-
-    list.adapter = listAdapter
-    grid.adapter = gridAdapter
-
-    fun updateCount() {
-        val total = picked.values.sumOf { maxOf(it.size, 0L) }
-
-        countText.text = "${picked.size} Selected"
-        sizeTextView.text = "Total: ${sizeText(total)}"
-
-        sendButton.text =
-            if (picked.isEmpty()) "Send  ➜" else "Send (${picked.size})  ➜"
-        sendButton.alpha = if (picked.isEmpty()) 0.55f else 1f
-    }
-
-    fun styleChips() {
-        for ((id, chip) in chips) {
-            if (id == tab) {
-                chip.setBackgroundKeepingPadding(R.drawable.bg_chip_selected)
-                chip.setTextColor(getColor(R.color.primary_deep))
-                chip.setTypeface(chip.typeface, Typeface.BOLD)
-            } else {
-                chip.setBackgroundKeepingPadding(R.drawable.bg_secondary_button)
-                chip.setTextColor(getColor(R.color.text_primary))
-                chip.setTypeface(chip.typeface, Typeface.NORMAL)
-            }
-        }
-    }
-
-    fun refreshSelectAll() {
-        val inFolder = openFolder != null
-        selectAll.visibility = if (inFolder) View.VISIBLE else View.GONE
-
-        if (inFolder) {
-            val allPicked = shown.isNotEmpty() && shown.all {
-                picked.containsKey(it.item.uri.toString())
-            }
-            selectAll.text = if (allPicked) "Clear" else "Select all"
-        }
-    }
-
-    fun applyFilter() {
-        // Search applies to file views; the folder list hides it
-        // instead of leaving a dead search box.
-        search.visibility =
-            if (folderListMode()) View.GONE else View.VISIBLE
-
-        if (folderListMode()) {
-            shown = emptyList()
-            categoryTitle.text = "Folders (${folders.size})"
-
-            val has = folders.isNotEmpty()
-            list.visibility = if (has) View.VISIBLE else View.GONE
-            grid.visibility = View.GONE
-            empty.visibility =
-                if (!has && !loading) View.VISIBLE else View.GONE
-        } else {
-            val q = query.trim().lowercase()
-
-            shown = if (q.isEmpty()) {
-                all
-            } else {
-                all.filter {
-                    it.item.name.lowercase().contains(q) ||
-                        it.title.lowercase().contains(q)
-                }
-            }
-
-            val useGrid = gridMode()
-            val has = shown.isNotEmpty()
-
-            grid.visibility =
-                if (has && useGrid) View.VISIBLE else View.GONE
-            list.visibility =
-                if (has && !useGrid) View.VISIBLE else View.GONE
-            empty.visibility =
-                if (!has && !loading) View.VISIBLE else View.GONE
-
-            categoryTitle.text = if (openFolder != null) {
-                "${openFolder!!.name} (${shown.size})"
-            } else {
-                "${catNames[tab]} (${shown.size})"
-            }
-        }
-
-        listAdapter.notifyDataSetChanged()
-        gridAdapter.notifyDataSetChanged()
-        refreshSelectAll()
-    }
-
-    fun clearQuery() {
-        query = ""
-        if (search.text.isNotEmpty()) {
-            // The watcher re-runs applyFilter with the new state.
-            search.setText("")
-        }
-    }
-
-    fun load() {
-        generation++
-        val mine = generation
-        val which = tab
-
-        if (which == 5 && openFolder != null) {
-            // Already inside a folder: keep its contents.
-            loading = false
-            applyFilter()
-            return
-        }
-
-        if (which == 5 && foldersCache != null) {
-            folders = foldersCache!!
-            loading = false
-            applyFilter()
-            return
-        }
-
-        loading = true
-
-        if (which == 5) {
-            folders = emptyList()
-        } else {
-            all = emptyList()
-        }
-
-        applyFilter()
-
-        pool.execute {
-            var result: List<Entry> = emptyList()
-            var folderResult: List<FolderInfo> = emptyList()
-
-            try {
-                if (which == 5) {
-                    folderResult = loadFolders()
-                } else {
-                    result = loadCategory(which)
-                }
-            } catch (_: Exception) {
-            }
-
-            runOnUiThread {
-                if (mine == generation && screen == "select") {
-                    if (which == 5) {
-                        folders = folderResult
-                        foldersCache = folderResult
-                    } else {
-                        all = result
-                    }
-
-                    loading = false
-                    applyFilter()
-                }
-            }
-        }
-    }
-
-    fun openFolderView(folder: FolderInfo) {
-        openFolder = folder
-        all = folder.entries
-        loading = false
-        clearQuery()
-        applyFilter()
-        list.setSelection(0)
-        grid.setSelection(0)
-    }
-
-    fun closeFolderView() {
-        openFolder = null
-        all = emptyList()
-        clearQuery()
-        applyFilter()
-        list.setSelection(0)
-    }
-
-    fun toggle(e: Entry, from: View, thumbId: Int) {
-        val key = e.item.uri.toString()
-
-        if (picked.containsKey(key)) {
-            picked.remove(key)
-        } else {
-            picked[key] = e.item
-
-            val thumb = from.findViewById<View>(thumbId)
-            if (thumb != null) {
-                flyToSend(thumb, thumbs.get(key), glyphFor(e), sendButton)
-            }
-        }
-
-        listAdapter.notifyDataSetChanged()
-        gridAdapter.notifyDataSetChanged()
-        refreshSelectAll()
-        updateCount()
-    }
-
-    for ((id, chip) in chips) {
-        chip.setOnClickListener {
-            tab = id
-            openFolder = null
-            styleChips()
-            load()
-        }
-    }
-
-    search.addTextChangedListener(object : TextWatcher {
-
-        override fun beforeTextChanged(
-            s: CharSequence?,
-            start: Int,
-            count: Int,
-            after: Int
-        ) {
-        }
-
-        override fun onTextChanged(
-            s: CharSequence?,
-            start: Int,
-            before: Int,
-            count: Int
-        ) {
-        }
-
-        override fun afterTextChanged(s: Editable?) {
-            query = s?.toString() ?: ""
-            applyFilter()
-        }
-    })
-
-    list.setOnItemClickListener { _, row, position, _ ->
-        if (folderListMode()) {
-            if (position < folders.size) {
-                openFolderView(folders[position])
-            }
-        } else if (position < shown.size) {
-            toggle(shown[position], row, R.id.imgFileThumbnail)
-        }
-    }
-
-    grid.setOnItemClickListener { _, cell, position, _ ->
-        if (position < shown.size) {
-            toggle(shown[position], cell, R.id.imgGridThumb)
-        }
-    }
-
-
-    selectAll.setOnClickListener {
-        if (shown.isEmpty()) return@setOnClickListener
-
-        val allPicked = shown.all {
-            picked.containsKey(it.item.uri.toString())
-        }
-
-        if (allPicked) {
-            for (e in shown) {
-                picked.remove(e.item.uri.toString())
-            }
-        } else {
-            for (e in shown) {
-                picked[e.item.uri.toString()] = e.item
-            }
-        }
-
-        listAdapter.notifyDataSetChanged()
-        gridAdapter.notifyDataSetChanged()
-        refreshSelectAll()
-        updateCount()
-    }
-
-    sendButton.setOnClickListener {
-        startSending()
-    }
-
-    selectRefresh = {
-        listAdapter.notifyDataSetChanged()
-        gridAdapter.notifyDataSetChanged()
-        refreshSelectAll()
-        updateCount()
-    }
-
-    selectReload = {
-        if (tab == 5 && openFolder == null) {
-            foldersCache = null
-        }
-        load()
-    }
-
-    selectBack = {
-        if (openFolder != null) {
-            closeFolderView()
-            true
-        } else {
-            false
-        }
-    }
-
-    setScreen("select", v)
-    styleChips()
-    updateCount()
-    load()
 }

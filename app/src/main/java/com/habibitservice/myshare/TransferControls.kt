@@ -31,6 +31,13 @@ internal fun MainActivity.startTransferSession(sending: Boolean) {
 internal fun MainActivity.endTransferSession(success: Boolean, message: String = "") {
     TransferSession.finish(success, message)
     TransferService.stop(this)
+    // Battery dialog deferred during the transfer: now
+    // that nothing is moving, it may show (once).
+    if (batteryWarningPending) {
+        batteryWarningPending = false
+        android.os.Handler(android.os.Looper.getMainLooper())
+            .postDelayed({ maybeBatteryWarning() }, 800)
+    }
 }
 
 // ---------- Pause / resume / cancel ----------
@@ -45,6 +52,13 @@ internal fun MainActivity.endTransferSession(success: Boolean, message: String =
  */
 internal fun MainActivity.pauseTransfer() {
     if (useDirect) {
+        if (nativeEngineActive) {
+            try {
+                NativeTransfer.nativeSetPaused(true)
+            } catch (e: Throwable) {
+                CrashLog.note(this, "native pause failed: ${e.message}")
+            }
+        }
         show("Paused")
         refreshTransferControlsUi()
         return
@@ -69,7 +83,16 @@ internal fun MainActivity.pauseTransfer() {
 internal fun MainActivity.resumeTransfer() {
     show("Resuming…")
     refreshTransferControlsUi()
-    if (useDirect) return
+    if (useDirect) {
+        if (nativeEngineActive) {
+            try {
+                NativeTransfer.nativeSetPaused(false)
+            } catch (e: Throwable) {
+                CrashLog.note(this, "native resume failed: ${e.message}")
+            }
+        }
+        return
+    }
     nearbyPaused = false
     if (endpoint != null && sendingId == null && nearbyQueue.isNotEmpty()) {
         sendNextNearby()
@@ -83,6 +106,15 @@ internal fun MainActivity.cancelTransfer() {
     directRetryAttempts = 0
 
     if (useDirect) {
+        if (nativeEngineActive) {
+            // Native engine owns the fd; cancel it directly.
+            // Resume bitmap stays, so resending continues.
+            try {
+                NativeTransfer.nativeCancel()
+            } catch (e: Throwable) {
+                CrashLog.note(this, "native cancel failed: ${e.message}")
+            }
+        }
         // Closing the link unblocks the I/O threads. The partial file
         // is kept, so reconnecting and sending again resumes it.
         try { socket?.close() } catch (_: Exception) {}
@@ -136,6 +168,10 @@ internal fun MainActivity.refreshPauseButton() {
     button.isEnabled = active
     button.alpha = if (active) 1f else 0.45f
     button.text = if (TransferSession.paused) "Resume" else "Pause"
+    button.setAppIconStart(
+        if (TransferSession.paused) AppIcon.PLAY else AppIcon.PAUSE,
+        16, "#FFFFFF"
+    )
 }
 
 // ---------- Notification permission (API 33+) ----------
@@ -165,12 +201,22 @@ internal fun MainActivity.requestNotificationPermission() {
 internal fun MainActivity.maybeBatteryWarning() {
     if (batteryWarningShown) return
     if (prefs.getBoolean("batteryWarnDismissed", false)) return
+    // Never interrupt a live transfer (2026-12-25: the
+    // dialog + system settings covered the 0% screen).
+    // Defer to endTransferSession.
+    if (TransferSession.active || sendingNow || receivingNow) {
+        batteryWarningPending = true
+        CrashLog.note(this, "battery warning deferred: transfer active")
+        return
+    }
 
     val power = getSystemService(Context.POWER_SERVICE) as? PowerManager
         ?: return
     if (power.isIgnoringBatteryOptimizations(packageName)) return
 
+    if (isFinishing || isDestroyed) return
     batteryWarningShown = true
+    CrashLog.note(this, "battery warning shown (no transfer active)")
 
     AlertDialog.Builder(this)
         .setTitle("Keep transfers running")

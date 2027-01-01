@@ -46,6 +46,7 @@
                 android:orientation="vertical">
 
                 <FrameLayout
+                    android:id="@+id/gaugeCurrentFrame"
                     android:layout_width="164dp"
                     android:layout_height="140dp">
 
@@ -131,6 +132,7 @@
                 android:orientation="vertical">
 
                 <FrameLayout
+                    android:id="@+id/gaugeOverallFrame"
                     android:layout_width="164dp"
                     android:layout_height="140dp">
 

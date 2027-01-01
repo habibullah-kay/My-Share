@@ -19,14 +19,10 @@ android {
         minSdk = 24
         targetSdk = 36
 
-        // Local builds (no CI run number) still need a version code that
-        // grows, otherwise a freshly built APK cannot be installed over an
-        // older one. Use days-since-2020 * 1000 + minute-of-day, which stays
-        // well below Play's limit and increases roughly every minute.
         versionCode =
             System.getenv("GITHUB_RUN_NUMBER")?.toInt() ?: localVersionCode()
 
-        versionName = "1.0.$versionCode"
+        versionName = "1.1.0"
     }
 
     val keystoreFile = rootProject.file("myshare.jks")

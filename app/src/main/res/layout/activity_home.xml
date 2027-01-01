@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
     android:background="@color/background"
@@ -25,7 +26,7 @@
         android:paddingBottom="24dp">
 
         <!-- Header: clean Variant 3 mark beside the My Share title,
-             scan and settings buttons on the right. The full-bleed
+             scan button on the right (settings moved to the bottom bar in v1.1.0). The full-bleed
              page gradient replaces the former hero box. -->
         <LinearLayout
             android:layout_width="match_parent"
@@ -77,16 +78,6 @@
                 android:src="@drawable/ic_scan_brackets"
                 android:tint="@android:color/white" />
 
-            <ImageButton
-                android:id="@+id/btnSettings"
-                android:layout_width="48dp"
-                android:layout_height="48dp"
-                android:layout_marginStart="10dp"
-                android:background="?android:attr/selectableItemBackgroundBorderless"
-                android:contentDescription="Settings"
-                android:padding="12dp"
-                android:src="@drawable/ic_settings"
-                android:tint="@android:color/white" />
 
         </LinearLayout>
 
@@ -120,12 +111,13 @@
                 android:gravity="center"
                 android:orientation="vertical">
 
-                <TextView
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:text="➤"
-                    android:textColor="@color/accent"
-                    android:textSize="42sp" />
+                <com.habibitservice.myshare.AppIconView
+                    android:layout_width="54dp"
+                    android:layout_height="54dp"
+                    android:contentDescription="Send"
+                    android:padding="3dp"
+                    app:icon="send"
+                    app:iconColor="@color/accent" />
 
                 <TextView
                     android:layout_width="wrap_content"
@@ -151,12 +143,13 @@
                 android:gravity="center"
                 android:orientation="vertical">
 
-                <TextView
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:text="⬇"
-                    android:textColor="@color/white"
-                    android:textSize="42sp" />
+                <com.habibitservice.myshare.AppIconView
+                    android:layout_width="54dp"
+                    android:layout_height="54dp"
+                    android:contentDescription="Receive"
+                    android:padding="3dp"
+                    app:icon="receive"
+                    app:iconColor="@color/white" />
 
                 <TextView
                     android:layout_width="wrap_content"
@@ -197,7 +190,7 @@
                 android:layout_height="wrap_content"
                 android:clickable="true"
                 android:focusable="true"
-                android:padding="6dp"
+                android:padding="3dp"
                 android:text="See all"
                 android:textColor="@color/primary_dark"
                 android:textSize="14sp"
@@ -259,7 +252,7 @@
         android:layout_marginStart="16dp"
         android:layout_marginTop="8dp"
         android:layout_marginEnd="16dp"
-        android:layout_marginBottom="16dp"
+        android:layout_marginBottom="8dp"
         android:background="@drawable/bg_ad_banner"
         android:clickable="true"
         android:clipToOutline="true"

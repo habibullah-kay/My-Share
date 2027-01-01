@@ -1,0 +1,54 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- AppIconView (AppIcons.kt): enum order must match
+         the AppIcon enum order exactly. -->
+    <declare-styleable name="AppIconView">
+        <attr name="icon" format="enum">
+            <enum name="home" value="0" />
+            <enum name="folder" value="1" />
+            <enum name="menu" value="2" />
+            <enum name="music" value="3" />
+            <enum name="video" value="4" />
+            <enum name="settings" value="5" />
+            <enum name="history" value="6" />
+            <enum name="info" value="7" />
+            <enum name="image" value="8" />
+            <enum name="document" value="9" />
+            <enum name="app" value="10" />
+            <enum name="archive" value="11" />
+            <enum name="chart" value="12" />
+            <enum name="slides" value="13" />
+            <enum name="phone" value="14" />
+            <enum name="camera" value="15" />
+            <enum name="scan" value="16" />
+            <enum name="send" value="17" />
+            <enum name="receive" value="18" />
+            <enum name="upload" value="19" />
+            <enum name="download" value="20" />
+            <enum name="play" value="21" />
+            <enum name="pause" value="22" />
+            <enum name="prev" value="23" />
+            <enum name="next" value="24" />
+            <enum name="shuffle" value="25" />
+            <enum name="repeat" value="26" />
+            <enum name="repeat_one" value="27" />
+            <enum name="search" value="28" />
+            <enum name="check" value="29" />
+            <enum name="close" value="30" />
+            <enum name="warning" value="31" />
+            <enum name="chevron_left" value="32" />
+            <enum name="chevron_right" value="33" />
+            <enum name="arrow_up" value="34" />
+            <enum name="arrow_down" value="35" />
+            <enum name="fullscreen" value="36" />
+            <enum name="volume" value="37" />
+            <enum name="volume_off" value="38" />
+            <enum name="refresh" value="39" />
+            <enum name="clean" value="40" />
+            <enum name="log" value="41" />
+            <enum name="grid" value="42" />
+            <enum name="list" value="43" />
+        </attr>
+        <attr name="iconColor" format="color" />
+    </declare-styleable>
+</resources>

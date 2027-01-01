@@ -75,6 +75,43 @@ internal object CrashLog {
         files.drop(KEEP).forEach { it.delete() }
     }
 
+    /**
+     * Timestamped diagnostic line, appended to a transfer log in
+     * the same folder the Settings crash-log viewer reads, so a
+     * stuck transfer can be diagnosed from one screenshot.
+     */
+    @Synchronized
+    fun note(context: Context, message: String) {
+        try {
+            val stamp = SimpleDateFormat(
+                "yyyy-MM-dd HH:mm:ss", Locale.US
+            ).format(Date())
+            val file = File(dir(context), "transfer-log.txt")
+            if (file.exists() && file.length() > 256 * 1024) {
+                file.writeText("")
+            }
+            file.appendText("$stamp  $message\n")
+        } catch (_: Exception) {
+        }
+    }
+
+    private val lastThrottled = HashMap<String, Long>()
+
+    /**
+     * Like [note], but the same key is written at most once a
+     * minute. For repeat-prone diagnostics (stale-socket and
+     * broadcast notices) that would otherwise flood the log
+     * and bury the one line that matters.
+     */
+    @Synchronized
+    fun noteThrottled(context: Context, key: String, message: String) {
+        val now = System.currentTimeMillis()
+        val last = lastThrottled[key] ?: 0L
+        if (now - last < 60_000L) return
+        lastThrottled[key] = now
+        note(context, message)
+    }
+
     fun files(context: Context): List<File> =
         dir(context).listFiles()
             ?.sortedByDescending { it.lastModified() }

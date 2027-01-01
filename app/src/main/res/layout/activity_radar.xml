@@ -155,7 +155,7 @@
         android:layout_marginTop="10dp"
         android:background="@drawable/bg_receive_cancel"
         android:elevation="4dp"
-        android:text="✖  Cancel"
+        android:text="Cancel"
         android:textAllCaps="false"
         android:textColor="@color/primary_deep"
         android:textSize="17sp"
