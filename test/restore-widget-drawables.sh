@@ -153,3 +153,33 @@ w widget_glow_preview '<?xml version="1.0" encoding="utf-8"?>
 </layer-list>'
 
 echo "restored $(ls *_png.xml widget_wave_dim.xml widget_wave_coral.xml widget_cover_default.xml widget_eq_paused.xml widget_preview.xml widget_glow_preview.xml 2>/dev/null | wc -l) drawables in res/drawable"
+# --- referenced from Kotlin (MusicWidget*Provider.kt) -----------------------
+w ic_widget_pause_white_png '<?xml version="1.0" encoding="utf-8"?>
+'"$V"'
+    <path android:fillColor="#FFFFFF" android:pathData="M6,5h4v14H6zM14,5h4v14h-4z"/>
+</vector>'
+
+w ic_widget_pause_coral_png '<?xml version="1.0" encoding="utf-8"?>
+'"$V"'
+    <path android:fillColor="#E96F52" android:pathData="M6,5h4v14H6zM14,5h4v14h-4z"/>
+</vector>'
+
+w ic_widget_shuffle_coral_png '<?xml version="1.0" encoding="utf-8"?>
+'"$V"'
+    <path android:fillColor="#00000000" android:strokeColor="#F98D73" android:strokeWidth="1.7" android:strokeLineCap="round" android:pathData="M17,4l3,3-3,3M17,14l3,3-3,3M4,7h4l8,10h4M4,17h4l2.5,-3"/>
+</vector>'
+
+w ic_widget_repeat_coral_png '<?xml version="1.0" encoding="utf-8"?>
+'"$V"'
+    <path android:fillColor="#00000000" android:strokeColor="#F98D73" android:strokeWidth="1.7" android:strokeLineCap="round" android:pathData="M7,4h8l3,3M18,17H7l-3,-3M18,4v3M6,20.5V17"/>
+</vector>'
+
+w ic_widget_heart_coral_png '<?xml version="1.0" encoding="utf-8"?>
+'"$V"'
+    <path android:fillColor="#F98D73" android:pathData="M12,20.5C7,16.5 3.5,13.3 3.5,9.6 3.5,6.9 5.6,5 8,5c1.7,0 3.2,0.9 4,2.3C12.8,5.9 14.3,5 16,5c2.4,0 4.5,1.9 4.5,4.6 0,3.7-3.5,6.9-8.5,10.9z"/>
+</vector>'
+
+w widget_eq_playing '<?xml version="1.0" encoding="utf-8"?>
+'"$V"'
+    <path android:fillColor="#F98D73" android:pathData="M4,11h2v6H4zM8,7h2v10H8zM12,9h2v8h-2zM16,5h2v13h-2zM20,10h2v6h-2z"/>
+</vector>'
